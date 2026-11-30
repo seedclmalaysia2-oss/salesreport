@@ -124,6 +124,21 @@ function storagePathFor(file) {
   return `uploads/${unique}-${safe}`;
 }
 
+// Months (0–11) an invoice / Stock-Detail file has activity in, read from each
+// parsed row's ISO date ("YYYY-MM-DD"). Used by the coverage-aware supersede so
+// a new invoice upload only retires an older file whose months it fully contains.
+function monthsCoveredFromInvoiceRows(rows) {
+  const s = new Set();
+  for (const r of rows || []) {
+    const d = r?.date;
+    if (typeof d === "string" && d.length >= 7) {
+      const m = parseInt(d.slice(5, 7), 10);
+      if (m >= 1 && m <= 12) s.add(m - 1);
+    }
+  }
+  return s;
+}
+
 // Uploads bytes first, then the metadata row. If the row insert fails we remove
 // the orphaned object — otherwise the bucket slowly fills with blobs that no
 // data_files row points at, which are invisible to every policy and can only be
@@ -185,44 +200,67 @@ export async function uploadFile(file, parsed, { visibility = VISIBILITY.PRIVATE
     throw new Error(`Saving ${file.name} failed: ${error.message}`);
   }
 
-  // Auto-delete the files this upload replaces (soft-delete → trash). Owner's
-  // rule (2026-11-11): a new upload should supersede the old one so the library
-  // keeps one live file, not a growing pile of date-stamped daily exports.
-  //   • Invoice files (Stock Sales Analysis - Detail / Customer Invoice Listing)
-  //     are a CUMULATIVE year-to-date export re-uploaded daily under a changing
-  //     name ("… Detail 10112026.xlsx", then "… 11112026.xlsx"). The newest one
-  //     already contains every earlier day, so soft-delete every other live
-  //     invoice file for the SAME year — newest upload wins, name-independent.
-  //     This also keeps the weekly sync light (it hydrates one file, not ~24),
-  //     which is what kept the board from updating.
-  //   • Everything else (customer / brand / group) keeps the classic same-name
-  //     replacement. Do NOT supersede customer files by (kind, year): the
-  //     "Sales Analysis by Customer" export is DATE-RANGED, not cumulative —
-  //     one file may cover "01/11/2026 To 13/11/2026" (November only) while an
-  //     earlier upload covered Jan–Sep. recomputeFromFiles / the customer sync
-  //     UNION these month-by-month (newest file wins per month, see
-  //     mergeMonthlyRowsByMonth), so several period files must coexist.
-  //     Trashing the older ones by year would wipe the months only they carry
-  //     (this is exactly what emptied Jan–Oct 2026 once). Different-named daily
-  //     customer uploads are meant to accumulate.
-  // Non-fatal: the new row is already saved, so a supersede hiccup just leaves a
-  // duplicate to tidy on the Data tab.
-  let supersede = supabase
-    .from("data_files")
-    .update({ deleted_at: new Date().toISOString() })
-    .is("deleted_at", null)
-    .neq("id", data.id);
-  //   • The customer master list ("Customer Data <year>.xlsx") is a full
-  //     snapshot of every account, so the newest upload replaces every other
-  //     live master file whatever its name.
-  supersede =
-    row.kind === "invoice" && Number.isFinite(row.year)
-      ? supersede.eq("kind", "invoice").eq("year", row.year)
-      : row.kind === "master"
+  // Auto-delete the files this upload replaces (soft-delete → trash), so the
+  // library keeps the right live set instead of a growing pile of date-stamped
+  // exports. Non-fatal: the new row is already saved, so a supersede hiccup just
+  // leaves a duplicate to tidy on the Data tab.
+  if (row.kind === "invoice" && Number.isFinite(row.year)) {
+    // COVERAGE-AWARE supersede for Stock-Detail / invoice files. The export is
+    // NOT always a cumulative year-to-date file: since ~Sep 2026 the owner
+    // uploads PERIOD slices (Jan–Aug, then Sep, then Oct, then daily Nov), and
+    // the HQ Report + weekly merge take each calendar month from the newest file
+    // that covers it (mergeDatedRowsByMonth, loadStockDetailRows). So only
+    // soft-delete a prior live invoice file for the year whose month-coverage is
+    // a SUBSET of this upload's: a cumulative, or a newer re-export of the SAME
+    // period, retires the slices it contains (keeping the weekly sync light),
+    // but a DISTINCT period (an Oct file vs this Nov file) is KEPT so no month is
+    // dropped. Plain by-(kind,year) supersede wrongly emptied Jan–Oct from the
+    // HQ Report once the exports went period-based.
+    const newMonths = monthsCoveredFromInvoiceRows(parsed.rows);
+    if (newMonths.size) {
+      const { data: existing, error: exErr } = await supabase
+        .from("data_files")
+        .select("id, rows_json")
+        .eq("kind", "invoice")
+        .eq("year", row.year)
+        .is("deleted_at", null)
+        .neq("id", data.id);
+      if (exErr) {
+        console.warn(`Could not read prior invoice files to supersede ${row.name}:`, exErr.message);
+      } else {
+        const toTrash = (existing || [])
+          .filter((e) => {
+            const em = monthsCoveredFromInvoiceRows(e.rows_json);
+            return em.size > 0 && [...em].every((m) => newMonths.has(m));
+          })
+          .map((e) => e.id);
+        if (toTrash.length) {
+          const { error } = await supabase
+            .from("data_files")
+            .update({ deleted_at: new Date().toISOString() })
+            .in("id", toTrash);
+          if (error) console.warn(`Could not supersede prior invoice copies of ${row.name}:`, error.message);
+        }
+      }
+    }
+  } else {
+    // Customer / brand / group keep the classic same-name replacement — a
+    // date-ranged customer export's period files must coexist (unioned
+    // month-by-month), so a new upload retires only the same-NAME copy. The
+    // customer master list ("Customer Data <year>.xlsx") is a full snapshot, so
+    // the newest upload replaces every other live master file whatever its name.
+    let supersede = supabase
+      .from("data_files")
+      .update({ deleted_at: new Date().toISOString() })
+      .is("deleted_at", null)
+      .neq("id", data.id);
+    supersede =
+      row.kind === "master"
         ? supersede.eq("kind", "master")
         : supersede.eq("name", row.name);
-  const { error: supErr } = await supersede;
-  if (supErr) console.warn(`Could not supersede prior copies of ${row.name}:`, supErr.message);
+    const { error: supErr } = await supersede;
+    if (supErr) console.warn(`Could not supersede prior copies of ${row.name}:`, supErr.message);
+  }
 
   return rowToEntry(data);
 }

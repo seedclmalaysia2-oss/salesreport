@@ -1,25 +1,30 @@
-// Tests for the Data-tab file store's OVERWRITE rule — the guarantee behind
-// "the daily upload shows one file per year".
+// Tests for the Data-tab file store's OVERWRITE rule.
 //
-// The daily Stock-Detail export is date-stamped ("… Detail 10092026.xlsx",
-// then "… 11092026.xlsx"), so its name changes every day. uploadFile() must
-// therefore supersede invoice files by (kind='invoice', year) — newest upload
-// wins, name-independent — so yesterday's copy is soft-deleted and exactly one
-// live invoice file per year remains. Non-invoice files (stable, year-bearing
-// names) keep the classic same-name replacement.
+// Stock-Detail / invoice uploads are COVERAGE-AWARE: a new file first reads the
+// prior live invoice files for the year, then soft-deletes only those whose
+// months are a SUBSET of the new one's (a cumulative, or a re-export of the same
+// period, retires the slices it contains; a distinct period is kept). This is
+// what lets the HQ Report keep every month when the owner uploads period slices
+// rather than one cumulative file. Non-invoice files keep the classic same-name
+// replacement (customer period files must coexist); the customer master snapshot
+// replaces by kind.
 //
-// Supabase is mocked, so this is pure offline logic. The mock records the
-// UPDATE (supersede) builder's filter calls so we can assert what it targeted.
+// Supabase is mocked, so this is pure offline logic. The mock records the SELECT
+// and UPDATE builders' filter calls so we can assert what each targeted.
 import { describe, it, expect, beforeEach, vi } from "vitest";
 
 const H = vi.hoisted(() => ({
   state: {
-    updates: [], // each supersede: { patch, filters: [["eq","kind","invoice"], …] }
+    updates: [], // each supersede UPDATE: { patch, filters: [["in","id",[…]], …] }
+    selects: [], // each read: { cols, filters }
     inserts: [],
     insertId: "new-id",
     insertError: null,
     updateError: null,
+    selectError: null,
     uploadError: null,
+    // Prior live invoice files returned by the coverage-aware supersede's read.
+    existingInvoice: [],
     // Rows handed back by the mocked fetchAll, for the listFiles paging test.
     allRows: [],
   },
@@ -52,6 +57,19 @@ vi.mock("./supabase.js", () => ({
           }),
         };
       },
+      // The coverage-aware invoice supersede reads prior invoice files first.
+      select: (cols) => {
+        const rec = { cols, filters: [] };
+        H.state.selects.push(rec);
+        const builder = {
+          eq: (c, v) => (rec.filters.push(["eq", c, v]), builder),
+          neq: (c, v) => (rec.filters.push(["neq", c, v]), builder),
+          is: (c, v) => (rec.filters.push(["is", c, v]), builder),
+          then: (resolve, reject) =>
+            Promise.resolve({ data: H.state.existingInvoice, error: H.state.selectError }).then(resolve, reject),
+        };
+        return builder;
+      },
       update: (patch) => {
         const rec = { patch, filters: [] };
         H.state.updates.push(rec);
@@ -59,6 +77,7 @@ vi.mock("./supabase.js", () => ({
           is: (c, v) => (rec.filters.push(["is", c, v]), builder),
           neq: (c, v) => (rec.filters.push(["neq", c, v]), builder),
           eq: (c, v) => (rec.filters.push(["eq", c, v]), builder),
+          in: (c, v) => (rec.filters.push(["in", c, v]), builder),
           then: (resolve, reject) =>
             Promise.resolve({ error: H.state.updateError }).then(resolve, reject),
         };
@@ -77,11 +96,14 @@ import { listFiles, uploadFile } from "./files.js";
 
 beforeEach(() => {
   H.state.updates.length = 0;
+  H.state.selects.length = 0;
   H.state.inserts.length = 0;
   H.state.insertId = "new-id";
   H.state.insertError = null;
   H.state.updateError = null;
+  H.state.selectError = null;
   H.state.uploadError = null;
+  H.state.existingInvoice = [];
   H.state.allRows = [];
 });
 
@@ -123,52 +145,71 @@ const supersede = () => {
 const hasFilter = (rec, op, col, val) =>
   rec.filters.some(([o, c, v]) => o === op && c === col && v === val);
 
-describe("uploadFile overwrite rule → auto-delete old invoice file per year", () => {
-  it("invoice (Stock-Detail): supersedes by (kind, year), never by name", async () => {
+// The trash-id list from the coverage-aware invoice supersede's UPDATE…in("id").
+const trashedIds = () => {
+  const u = H.state.updates.find((r) => r.filters.some(([o, c]) => o === "in" && c === "id"));
+  const f = u && u.filters.find(([o, c]) => o === "in" && c === "id");
+  return f ? [...f[2]].sort() : [];
+};
+
+describe("uploadFile overwrite rule — invoice coverage-aware supersede", () => {
+  it("retires a prior invoice file whose months are a SUBSET, keeps distinct periods", async () => {
+    // Live 2026 invoice files: an August slice and a November slice.
+    H.state.existingInvoice = [
+      { id: "aug", rows_json: [{ date: "2026-08-05" }, { date: "2026-08-20" }] },
+      { id: "nov", rows_json: [{ date: "2026-11-02" }] },
+    ];
+    // New upload covers Jan + Aug.
     const parsed = {
       file: "Stock Sales Analysis - Detail 31082026.xlsx",
-      kind: "invoice",
-      sp: null,
-      year: 2026,
-      rowCount: 2,
-      rows: [{ date: "2026-08-01", invoice: "INV-1", amount: 10, sp: "Alan" }],
+      kind: "invoice", sp: null, year: 2026, rowCount: 2,
+      rows: [{ date: "2026-01-10" }, { date: "2026-08-15" }],
     };
     await uploadFile(fakeFile(parsed.file), parsed);
-    const s = supersede();
-    expect(hasFilter(s, "eq", "kind", "invoice")).toBe(true);
-    expect(hasFilter(s, "eq", "year", 2026)).toBe(true);
-    expect(hasFilter(s, "is", "deleted_at", null)).toBe(true);
-    expect(hasFilter(s, "neq", "id", "new-id")).toBe(true);
-    // Crucially NOT keyed on the (daily-changing) filename.
-    expect(s.filters.some(([o, c]) => o === "eq" && c === "name")).toBe(false);
-    expect(s.patch.deleted_at).toBeTruthy();
+    // Aug ⊆ {Jan,Aug} → trashed; Nov ⊄ → kept.
+    expect(trashedIds()).toEqual(["aug"]);
+    // The prior-files read was scoped to (kind=invoice, year, live, not self).
+    const sel = H.state.selects[0];
+    expect(hasFilter(sel, "eq", "kind", "invoice")).toBe(true);
+    expect(hasFilter(sel, "eq", "year", 2026)).toBe(true);
+    expect(hasFilter(sel, "is", "deleted_at", null)).toBe(true);
+    expect(hasFilter(sel, "neq", "id", "new-id")).toBe(true);
   });
 
-  it("a differently-named next-day invoice upload supersedes the same year", async () => {
-    // Owner's cumulative daily workflow: "… 11112026.xlsx" supersedes
-    // "… 10112026.xlsx" (same year) so only one live invoice file remains.
+  it("a newer re-export of the SAME period supersedes the earlier one", async () => {
+    H.state.existingInvoice = [
+      { id: "nov13", rows_json: [{ date: "2026-11-05" }, { date: "2026-11-13" }] },
+    ];
     const parsed = {
-      file: "Stock Sales Analysis - Detail 11112026.xlsx",
-      kind: "invoice", sp: null, year: 2026, rowCount: 1,
-      rows: [{ date: "2026-11-11", invoice: "INV-9", amount: 5, sp: "Dino" }],
+      file: "Stock Sales Analysis - Detail 20112026.xlsx",
+      kind: "invoice", sp: null, year: 2026, rowCount: 2,
+      rows: [{ date: "2026-11-02" }, { date: "2026-11-20" }],
     };
     await uploadFile(fakeFile(parsed.file), parsed);
-    const s = supersede();
-    expect(hasFilter(s, "eq", "year", 2026)).toBe(true);
-    expect(hasFilter(s, "eq", "kind", "invoice")).toBe(true);
-    expect(s.filters.some(([o, c]) => o === "eq" && c === "name")).toBe(false);
+    expect(trashedIds()).toEqual(["nov13"]); // Nov ⊆ Nov
   });
 
-  it("invoice files of DIFFERENT years don't supersede each other", async () => {
+  it("a DISTINCT period is NOT superseded (nothing trashed)", async () => {
+    H.state.existingInvoice = [{ id: "aug", rows_json: [{ date: "2026-08-05" }] }];
+    const parsed = {
+      file: "Stock Sales Analysis - Detail 23102026.xlsx",
+      kind: "invoice", sp: null, year: 2026, rowCount: 1,
+      rows: [{ date: "2026-10-10" }],
+    };
+    await uploadFile(fakeFile(parsed.file), parsed);
+    expect(H.state.updates).toHaveLength(0); // Oct ⊄ Aug → no supersede UPDATE
+  });
+
+  it("only reads prior files for the SAME year", async () => {
     const parsed = {
       file: "Stock Sales Analysis - Detail 31122025.xlsx",
       kind: "invoice", sp: null, year: 2025, rowCount: 1,
-      rows: [{ date: "2025-12-31", invoice: "INV-Y", amount: 7, sp: "Khen" }],
+      rows: [{ date: "2025-12-31" }],
     };
     await uploadFile(fakeFile(parsed.file), parsed);
-    const s = supersede();
-    expect(hasFilter(s, "eq", "year", 2025)).toBe(true);
-    expect(hasFilter(s, "eq", "year", 2026)).toBe(false);
+    const sel = H.state.selects[0];
+    expect(hasFilter(sel, "eq", "year", 2025)).toBe(true);
+    expect(hasFilter(sel, "eq", "year", 2026)).toBe(false);
   });
 
   it("customer file (date-ranged export): keeps same-name replacement, never (kind, year)", async () => {
