@@ -92,5 +92,21 @@ where id not in ( '<keep-id-1>', … )   -- the computed winners (customer files
 
 No recalc is needed afterward — `customers_data` is already built; the kept files reproduce it exactly on the next recalc. Hard-delete leaves orphaned `.xlsx` blobs in the `data-files` bucket (harmless; the app's own purge removes storage, SQL does not). The real long-term fix is to export the customer report as ONE cumulative full-year file (`01/01 → today`) each time, so a year needs a single authoritative file.
 
+## Restoring missing months (HQ Report, or any view blank for the early months)
+
+Symptom: the **HQ Report** (or a product view) shows only the latest month(s); Jan–Oct are blank/0. The HQ Report is **file-sourced** — `loadStockDetailRows` (`src/ReportTab.jsx`) reads the live `kind='invoice'` Stock-Detail files and merges each calendar month from the newest file that covers it. `product_monthly_sales` and `weekly_sales` don't help (rebuilt per-year / weekly-only). So a blank month means **no live invoice file covers it**.
+
+Cause: the Stock-Detail exports went PERIOD-based (one file per month) and the old by-`(kind,year)` invoice supersede trashed all but the newest, leaving only the latest month. Fixed in code by the **coverage-aware supersede** (commit `c10b93c`, `src/lib/files.js`): a new invoice file now only retires prior files whose months are a SUBSET of it, so monthly/period files coexist.
+
+To restore the missing months:
+1. **Make sure the coverage-aware fix is deployed first** — otherwise the next newer-month upload re-trashes the files you restore.
+2. **Bring the month files back**, one per month:
+   - If the old rows are only **soft-deleted** (`deleted_at` set) in `data_files`, un-trash in Studio: `update data_files set deleted_at = null where kind='invoice' and year = 2026 and deleted_at is not null;` (the owner's set were named `… Detail 31012026 (restored from GM report).xlsx` … one per month).
+   - If they were **hard-deleted** (an earlier purge removed the rows — un-trashing then only brings back whatever was still soft-deleted, e.g. the November dailies), re-upload the `.xlsx` from disk. The monthly Stock-Detail files live in `Sales & Forecast/` (`…31082026.xlsx` Jan–Aug cumulative, `…28092026.xlsx` Sep, `…23102026.xlsx` Oct, …).
+3. **Upload from disk via Claude-in-Chrome** (no manual dragging): Data tab → `find` the hidden **file-input** in "Upload workbooks" → `file_upload({ paths:[absolute paths], ref, tabId })` (≤10 MB combined per call) → click the "⤴ Upload N files" button. Large files (the 4+ MB Jan–Aug cumulative) take ~30–60 s each; the Data-tab file counts can render stale, so verify in the HQ Report, not the count.
+4. **Open the HQ Report** — it reads the live files directly, so the months fill in on load (no Recalculate needed for the HQ Report itself; run Recalculate to rebuild `product_monthly_sales` for the other product views).
+
+Verify in the HQ Report's **TOTAL** row (every month Jan→current has a value) and the "Built from …" line (lists one file per month). With the coverage-aware fix the monthly files coexist with the daily current-month files; a future cumulative upload (`01/01 → today`) would collapse them to one.
+
 ## Reconciliation guard (related, for "number stopped moving")
 `WeeklySalesCard.jsx` reconciles the **current** month to `customers_data` only when the Sales Analysis has caught up (`saTotal >= boardTotal * 0.999`); otherwise it shows the live invoice board. Closed months use a ≥50% band. See [[project_weekly_board_dataflow]].
