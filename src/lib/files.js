@@ -48,6 +48,9 @@ function rowToEntry(r) {
     uploadedBy: r.uploaded_by,
     uploadedAt: r.uploaded_at ? new Date(r.uploaded_at).getTime() : null,
     deletedAt: r.deleted_at ? new Date(r.deleted_at).getTime() : null,
+    // 0-based month indices this file has activity in (invoice/customer), or
+    // null when unknown — drives the Data tab's in-use vs safe-to-delete badges.
+    coveredMonths: Array.isArray(r.covered_months) ? r.covered_months.map(Number) : null,
   };
 }
 
@@ -63,7 +66,7 @@ function rowToEntry(r) {
 // via hydrateFileRows() / getFileRows(). Keeps opening the Data tab instant no
 // matter how many megabytes of parsed rows are archived.
 const FILE_META_COLS =
-  "id,name,kind,sp,year,row_count,size_bytes,storage_path,visibility,allowed_sps,uploaded_by,uploaded_at,deleted_at";
+  "id,name,kind,sp,year,row_count,size_bytes,storage_path,visibility,allowed_sps,uploaded_by,uploaded_at,deleted_at,covered_months";
 export async function listFiles() {
   // Paginated like every other bulk read (see fetchAll). A plain .select() stops
   // at PostgREST's 1000-row cap, and data_files keeps every superseded and
@@ -139,6 +142,28 @@ function monthsCoveredFromInvoiceRows(rows) {
   return s;
 }
 
+// Months (0–11) a "Sales Analysis by Customer" file has activity in: any month
+// column with a non-zero figure across its customer rows.
+function monthsCoveredFromCustomerRows(rows) {
+  const s = new Set();
+  for (const r of rows || []) {
+    const m = r?.months;
+    if (Array.isArray(m)) for (let i = 0; i < 12; i++) if (Number(m[i])) s.add(i);
+  }
+  return s;
+}
+
+// The covered-months array stored on data_files (ascending 0-based indices) for
+// an upload — invoice from line dates, customer from the monthly columns; null
+// for kinds the Data tab classifies by scope alone (brand/group/master).
+function coveredMonthsForUpload(parsed) {
+  const set =
+    parsed.kind === "invoice" ? monthsCoveredFromInvoiceRows(parsed.rows)
+    : parsed.kind === "customer" ? monthsCoveredFromCustomerRows(parsed.rows)
+    : null;
+  return set ? [...set].sort((a, b) => a - b) : null;
+}
+
 // Uploads bytes first, then the metadata row. If the row insert fails we remove
 // the orphaned object — otherwise the bucket slowly fills with blobs that no
 // data_files row points at, which are invisible to every policy and can only be
@@ -171,6 +196,7 @@ export async function uploadFile(file, parsed, { visibility = VISIBILITY.PRIVATE
     // the only sensible meaning of 'sp'.
     allowed_sps: parsed.sp ? [parsed.sp] : [],
     rows_json: parsed.rows ?? null,
+    covered_months: coveredMonthsForUpload(parsed),
     uploaded_by: uid,
   };
 

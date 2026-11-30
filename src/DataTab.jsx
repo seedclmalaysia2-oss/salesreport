@@ -14,6 +14,7 @@ import {
   softDeleteFile, restoreFile, purgeFile, downloadUrl,
   hydrateFileRows, getFileRows,
 } from "./lib/files.js";
+import { classifyFileRoles } from "./lib/fileRoles.js";
 import {
   syncWeeklyFromFiles, invoiceFilesFrom, productSyncWarning,
   syncCustomersFromFiles, syncBrandsFromFiles,
@@ -832,6 +833,38 @@ export default function DataTab({ data, onRefresh }) {
     else setNotice(`Moved ${targets.length} file${targets.length === 1 ? "" : "s"} to trash.`);
   };
 
+  // Per-file role: "core" (the dashboard reads it → protected, Cannot delete) or
+  // "redundant" (a newer live file fully covers it → Safe to delete).
+  const fileRoles = useMemo(() => classifyFileRoles(files), [files]);
+  const safeToDelete = useMemo(
+    () => files.filter(f => !f.deletedAt && fileRoles.get(f.id) === "redundant"),
+    [files, fileRoles]
+  );
+
+  const onDeleteAllSafe = async () => {
+    const targets = safeToDelete;
+    if (!targets.length) return;
+    if (!confirm(
+      `Move ${targets.length} redundant file${targets.length === 1 ? "" : "s"} to trash? ` +
+      `Each is fully covered by a newer file, so the dashboard numbers won't change. You can restore them later.`
+    )) return;
+    setBulkBusy(true);
+    setError(null);
+    setNotice(null);
+    const failures = [];
+    for (const entry of targets) {
+      try {
+        const updated = await softDeleteFile(entry);
+        setFiles(prev => prev.map(f => (f.id === updated.id ? updated : f)));
+      } catch (e) {
+        failures.push(`${entry.name}: ${fmtErr(e)}`);
+      }
+    }
+    setBulkBusy(false);
+    if (failures.length) setError(`${failures.length} file(s) could not be removed:\n${failures.join("\n")}`);
+    else setNotice(`Moved ${targets.length} redundant file${targets.length === 1 ? "" : "s"} to trash — all restorable.`);
+  };
+
   const validNames = selectedFiles.filter(f => parseFilename(f.name));
   const invalidNames = selectedFiles.filter(f => !parseFilename(f.name));
 
@@ -1092,6 +1125,30 @@ export default function DataTab({ data, onRefresh }) {
           </div>
         ) : (
           <>
+            {safeToDelete.length > 0 && (
+              <div style={{
+                display:"flex",alignItems:"center",gap:12,flexWrap:"wrap",marginBottom:12,
+                padding:"10px 14px",borderRadius:10,
+                background:"color-mix(in srgb, var(--st-watch) 10%, transparent)",border:"1px solid color-mix(in srgb, var(--st-watch) 32%, transparent)",
+              }}>
+                <span style={{fontSize:12,fontWeight:600,color:"var(--text)"}}>
+                  🧹 {safeToDelete.length} redundant file{safeToDelete.length===1?"":"s"} — a newer file already covers each
+                </span>
+                <button
+                  onClick={onDeleteAllSafe}
+                  disabled={bulkBusy}
+                  style={{
+                    display:"inline-flex",alignItems:"center",gap:6,
+                    background: bulkBusy ? "color-mix(in srgb, var(--st-watch) 40%, transparent)" : "var(--st-watch)",
+                    color:"#1a1205",border:"none",borderRadius:8,padding:"8px 16px",
+                    fontSize:12,fontWeight:700,cursor: bulkBusy ? "wait" : "pointer",
+                    fontFamily:"'DM Sans',sans-serif",whiteSpace:"nowrap",
+                  }}>
+                  {bulkBusy ? "Removing…" : `Delete all safe (${safeToDelete.length})`}
+                </button>
+                <span style={{fontSize:11,color:"rgba(var(--tint),0.55)"}}>Moves to trash — restorable; core files are protected</span>
+              </div>
+            )}
             {selectedLive.length > 0 && (
               <div style={{
                 display:"flex",alignItems:"center",gap:12,flexWrap:"wrap",marginBottom:12,
@@ -1180,6 +1237,11 @@ export default function DataTab({ data, onRefresh }) {
                                 <div style={{fontSize:10,color:"rgba(var(--tint),0.66)",fontFamily:"'Space Mono',monospace",marginTop:2}}>
                                   {entry.sp || "—"} · {entry.year || "—"} · {entry.rowCount} rows
                                 </div>
+                                {fileRoles.get(entry.id) === "redundant" && (
+                                  <span title="A newer file already covers every month in this one — removing it won't change any dashboard number." style={{display:"inline-block",marginTop:4,padding:"2px 8px",borderRadius:5,fontSize:10,fontWeight:700,letterSpacing:0.3,background:"color-mix(in srgb, var(--st-watch) 18%, transparent)",color:"var(--st-watch)",whiteSpace:"nowrap"}}>
+                                    ⚠ SAFE TO DELETE
+                                  </span>
+                                )}
                               </div>
                             </div>
                           </td>
@@ -1195,7 +1257,11 @@ export default function DataTab({ data, onRefresh }) {
                               <button onClick={() => setViewing(entry)} style={actionBtn("var(--st-info)")}>👁 View</button>
                               <button onClick={() => onDownload(entry)} disabled={busyId === entry.id} style={actionBtn("var(--st-ok)", busyId === entry.id)}>⬇ Save</button>
                               <button onClick={() => onUpdateFile(entry)} disabled={busyId === entry.id} style={actionBtn("var(--st-accent)", busyId === entry.id)}>↻ Update</button>
-                              <button onClick={() => onDelete(entry)} disabled={busyId === entry.id} style={actionBtn("var(--st-bad)", busyId === entry.id)}>🗑 Remove</button>
+                              {fileRoles.get(entry.id) === "redundant" ? (
+                                <button onClick={() => onDelete(entry)} disabled={busyId === entry.id} style={actionBtn("var(--st-bad)", busyId === entry.id)}>🗑 Delete</button>
+                              ) : (
+                                <span title="In use — the dashboard reads this file. Upload a newer file (it supersedes this one) to replace it." style={{...actionBtn("rgba(var(--tint),0.4)", true), cursor:"not-allowed"}}>🔒 Cannot delete</span>
+                              )}
                             </div>
                           </td>
                         </tr>
