@@ -42,7 +42,8 @@ export default function TopBar({ user, years, selectedYear, onYear, themeMode, o
           </>}
         >
           <p className="tm-head">SEED CL apps</p>
-          {SEED_APPS.map(a => {
+          {/* Only the GM and admins see the other SEED CL apps (GM, 2026-12-03); everyone else sees this app and the hub. */}
+          {(user?.isAdmin ? SEED_APPS : SEED_APPS.filter(a => a.key === THIS_APP)).map(a => {
             const here = a.key === THIS_APP;
             return (
               <a key={a.key} className="as-item" href={here ? "/" : a.href} aria-current={here ? "true" : undefined}>
