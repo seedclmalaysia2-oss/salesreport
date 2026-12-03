@@ -1119,9 +1119,9 @@ export default function Dashboard({ data: incomingData, user, brandsLoading, onL
           theme so the pattern base colours track the active series palette. */}
       <ChartPatterns colors={COLORS} order={SALESPEOPLE_ORDER} />
 
-      {/* SEED top navigation (house standard): brand, build, refresh and theme on the
-          left; the year and app-wide links in the middle; who is signed in and the exit
-          icon at the right end. Sticky above everything else. */}
+      {/* SEED top navigation (house standard; GM 2026-12-03, same as HR): logo, the
+          Sales pill opening the app switcher, build and theme on the left; the year in
+          the middle; the account menu at the right end. Sticky above everything else. */}
       <TopBar
         user={user}
         years={YEARS}
@@ -1140,8 +1140,8 @@ export default function Dashboard({ data: incomingData, user, brandsLoading, onL
         borderBottom:"1px solid rgba(var(--tint),0.06)",
         padding: isMobile ? "18px 14px 14px" : "28px 32px 20px",
       }}>
-        {/* The title only: build, refresh, theme, year, install, hub and sign out
-            live in the top bar above. */}
+        {/* The title only: build, theme, year, the app switcher and the account
+            menu (install, reload, sign out) live in the top bar above. */}
         <div>
             <h1 style={{fontSize:26,fontWeight:700,margin:0,letterSpacing:-0.5,color:"var(--text)"}}>
               Sales Performance Dashboard
