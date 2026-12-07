@@ -223,6 +223,16 @@ export async function uploadFile(file, parsed, { visibility = VISIBILITY.PRIVATE
             `Apply supabase/migrations/0009_add_invoice_kind.sql in the SQL Editor, then try the upload again.`
       );
     }
+    // A very large export (e.g. a full Jan–Oct Stock-Detail, ~50k lines) makes
+    // the single data_files insert outrun the database statement timeout.
+    // Monthly files (~5–8k lines) save fine and coexist by month coverage.
+    if (error.code === "57014" || /statement timeout/i.test(error.message || "")) {
+      throw new Error(
+        `${file.name} is too large to save in one upload (${(row.row_count || 0).toLocaleString()} lines). ` +
+        `Export it one month at a time (e.g. 01/01–31/01, 01/02–28/02 …) and upload those files together — ` +
+        `each month is kept from the newest file that covers it.`
+      );
+    }
     throw new Error(`Saving ${file.name} failed: ${error.message}`);
   }
 

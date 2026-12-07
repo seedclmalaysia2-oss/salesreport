@@ -183,7 +183,10 @@ export default function DataTab({ data, onRefresh }) {
       const list = await listFiles();
       if (!mountedRef.current) return list;
       setFiles(list);
-      setError(null);
+      // Only clear a previous list-load failure. The upload handler calls
+      // refresh() right after setting its "N file(s) failed" error, and
+      // clearing it here made a failed upload look like nothing happened.
+      setError(prev => (prev && prev.startsWith("Could not load files") ? null : prev));
       return list;
     } catch (e) {
       if (mountedRef.current) setError(`Could not load files: ${fmtErr(e)}`);
