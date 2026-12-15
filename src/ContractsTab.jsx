@@ -236,6 +236,16 @@ function Editor({ draft, setDraft, rows, customers, template, onBack, onSave, sa
     [activeMap, draft.groupChains],
   );
   const setBranches = (names) => setDraft((d) => rebase({ ...d, customerNames: names }, rows));
+  // The selectable list is the toggled chains' branches plus any account added
+  // directly, so a custom group (or an extra outlet on a G&A one) shows in the
+  // list and can be unticked to remove it.
+  const groupSelectable = useMemo(() => {
+    const extra = draft.customerNames
+      .filter((n) => !branchPool.some((b) => b.name === n))
+      .map((name) => ({ name, sure: true, chain: null }));
+    return [...branchPool, ...extra];
+  }, [branchPool, draft.customerNames]);
+  const addToGroup = (c) => setDraft((d) => (d.customerNames.includes(c.name) ? d : rebase({ ...d, customerNames: [...d.customerNames, c.name] }, rows)));
   const toggleChain = (key) => {
     setDraft((d) => {
       const on = d.groupChains.includes(key);
@@ -305,7 +315,7 @@ function Editor({ draft, setDraft, rows, customers, template, onBack, onSave, sa
 
         {draft.kind === "group" && (
           <div className="grid gap-3">
-            <p className="text-xs leading-relaxed text-muted">One total target covers every outlet ticked below. Outlets count together towards it.</p>
+            <p className="text-xs leading-relaxed text-muted">One total target covers every outlet in the group. Add whole chains with the buttons, or search for individual accounts — they all count together towards the target.</p>
             <div className="flex flex-wrap gap-1.5" role="group" aria-label="Chains in the group">
               {CHAINS.map((c) => {
                 const on = draft.groupChains.includes(c.key);
@@ -318,15 +328,16 @@ function Editor({ draft, setDraft, rows, customers, template, onBack, onSave, sa
                 );
               })}
             </div>
+            <CustomerPicker id="ct-group-add" customers={customers} onPick={addToGroup} placeholder="Add any account to the group…" />
             <div className="grid max-h-72 grid-cols-[minmax(0,1fr)] gap-1 overflow-auto rounded-md border border-line p-2">
-              {branchPool.length === 0 && <p className="p-2 text-xs text-faint">No outlets for the chosen chains had sales in {draft.baseYear - 1} or {draft.baseYear}.</p>}
-              {branchPool.map((b) => {
+              {groupSelectable.length === 0 && <p className="p-2 text-xs text-faint">No outlets yet. Tick a chain above or search for an account to add.</p>}
+              {groupSelectable.map((b) => {
                 const checked = draft.customerNames.includes(b.name);
                 const e = activeMap.get(b.name);
                 return (
                   <label key={b.name} className="flex cursor-pointer items-center gap-2 rounded px-1.5 py-1 text-sm hover:bg-wash">
                     <input type="checkbox" checked={checked} onChange={() => setBranches(checked ? draft.customerNames.filter((n) => n !== b.name) : [...draft.customerNames, b.name])} className="h-4 w-4 accent-[var(--st-accent)]" />
-                    <span className="min-w-0 flex-1 truncate text-ink">{b.name}{!b.sure && <span className="ml-2 text-xs text-watch">check: may not belong to {b.chain.label}</span>}</span>
+                    <span className="min-w-0 flex-1 truncate text-ink">{b.name}{!b.sure && b.chain && <span className="ml-2 text-xs text-watch">check: may not belong to {b.chain.label}</span>}</span>
                     <span className="whitespace-nowrap font-metric text-xs text-muted">{e?.cur > 0 ? rmShort(e.cur) : `${rmShort(e?.prev || 0)} in ${draft.baseYear - 1}`}</span>
                   </label>
                 );
@@ -758,7 +769,7 @@ function ImportPanel({ customers, records, template, onSave, onDone, disabled })
 
 // ---------- home ----------
 
-function Home({ customers, baseYear, contractYear, records, listState, template, onCustomer, onGroup, onProspect, onOpen, onDelete, onSetActive, onTemplate, onResetTemplate, onImportSave, onImportDone, busy, privileged = true }) {
+function Home({ customers, baseYear, contractYear, records, listState, template, onCustomer, onGroup, onCustomGroup, onProspect, onOpen, onDelete, onSetActive, onTemplate, onResetTemplate, onImportSave, onImportDone, busy, privileged = true }) {
   const fileRef = useRef(null);
   // Already covered for the year, or not continuing: neither needs a new proposal.
   const contracted = useMemo(() => new Set(records.filter((r) => r.contractYear === contractYear || !isActive(r)).flatMap((r) => [r.title, ...(r.payload?.customerNames || [])]).map((n) => String(n).toLowerCase())), [records, contractYear]);
@@ -815,9 +826,10 @@ function Home({ customers, baseYear, contractYear, records, listState, template,
         <div className="flex flex-wrap items-start gap-3">
           <div className="w-full max-w-md"><CustomerPicker id="ct-home-pick" customers={customers} onPick={onCustomer} placeholder="Find an existing customer…" /></div>
           {privileged && <button type="button" className={btnCls} onClick={onGroup}>G&A Retails group</button>}
+          {privileged && <button type="button" className={btnCls} onClick={onCustomGroup}>Custom group</button>}
           <button type="button" className={btnCls} onClick={onProspect}>New prospect</button>
         </div>
-        <p className="text-xs text-faint">Existing customer: one ECP.{privileged ? " G&A Retails: Jac's Optometry, Dr. Specs, Mag Eyewear, Optics 81, Max Vision and Specs House on one total target." : ""}</p>
+        <p className="text-xs text-faint">Existing customer: one ECP.{privileged ? " G&A Retails: Jac's Optometry, Dr. Specs, Mag Eyewear, Optics 81, Max Vision and Specs House on one total target. Custom group: pick any accounts to share one target." : ""}</p>
       </section>
 
       {suggestions.length > 0 && (
@@ -984,8 +996,8 @@ export default function ContractsTab({ data, year, user, tk, store = supabaseSto
   }, [reload, store]);
 
   const clauses = () => (template?.clauses || defaultClauses()).map((c) => ({ ...c, id: newClauseId() }));
-  const start = (kind, name = "") => {
-    const d = newDraft({ kind, name, rows, baseYear, clauses: clauses() });
+  const start = (kind, name = "", opts = {}) => {
+    const d = newDraft({ kind, name, rows, baseYear, clauses: clauses(), ...opts });
     setDraft(d);
     setSavedJson("");
     setNotice(null);
@@ -1096,6 +1108,7 @@ export default function ContractsTab({ data, year, user, tk, store = supabaseSto
             busy={busy}
             onCustomer={(c) => start("ecp", c.name)}
             onGroup={() => start("group")}
+            onCustomGroup={() => start("group", "", { group: "custom" })}
             onProspect={() => start("prospect")}
             onOpen={open}
             onDelete={remove}

@@ -65,16 +65,19 @@ export function defaultBranches(rows, baseYear, chainKeys) {
   return chainBranches([...active.keys()], chainKeys).filter((b) => b.sure).map((b) => b.name);
 }
 
-export function newDraft({ kind, name = "", rows, baseYear, clauses, supplier = SUPPLIER_DEFAULT, today = new Date() }) {
+export function newDraft({ kind, name = "", rows, baseYear, clauses, supplier = SUPPLIER_DEFAULT, today = new Date(), group = "ga" }) {
   const contractYear = baseYear + 1;
-  const groupChains = CHAINS.map((c) => c.key);
+  // A custom group starts empty — the user picks the accounts. The G&A preset
+  // fills in the known chains and the outlets that had sales.
+  const custom = kind === "group" && group === "custom";
+  const groupChains = custom ? [] : CHAINS.map((c) => c.key);
   const draft = {
     kind,
-    title: kind === "group" ? GROUP_NAME : name,
+    title: kind === "group" ? (custom ? name : GROUP_NAME) : name,
     baseYear,
     contractYear,
     status: "draft",
-    customerNames: kind === "ecp" ? [name] : kind === "group" ? defaultBranches(rows, baseYear, groupChains) : [],
+    customerNames: kind === "ecp" ? [name] : kind === "group" ? (custom ? [] : defaultBranches(rows, baseYear, groupChains)) : [],
     groupChains: kind === "group" ? groupChains : [],
     customerLegal: "",
     supplier,
