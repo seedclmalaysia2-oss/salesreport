@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2026-09-12T14:31:35Z",
+  "generatedAt": "2026-12-15T13:31:48Z",
   "generatedBy": "scripts/build-impeccable-design.mjs",
   "title": "Design System: SEED Malaysia Sales Dashboard",
   "extensions": {
@@ -620,18 +620,18 @@
       "crisp-bg": {
         "role": "neutral",
         "displayName": "Light Ground",
-        "canonical": "oklch(93% 0.02 250)",
-        "hex": "#DCE9F7",
+        "canonical": "oklch(100% 0.00 90)",
+        "hex": "#FFFFFF",
         "note": "The daylight mode's background, keyed 'crisp' in storage but shown as 'Light'. A soft blue rather than near-white: #F1F5F9 read as glary in sun, so it was darkened and every status and series value re-verified against it.",
         "tonalRamp": [
-          "oklch(16% 0.01 250)",
-          "oklch(27% 0.01 250)",
-          "oklch(39% 0.02 250)",
-          "oklch(51% 0.02 250)",
-          "oklch(63% 0.02 250)",
-          "oklch(75% 0.02 250)",
-          "oklch(87% 0.02 250)",
-          "oklch(95% 0.01 250)"
+          "oklch(16% 0.00 90)",
+          "oklch(27% 0.00 90)",
+          "oklch(39% 0.00 90)",
+          "oklch(51% 0.00 90)",
+          "oklch(63% 0.00 90)",
+          "oklch(75% 0.00 90)",
+          "oklch(87% 0.00 90)",
+          "oklch(95% 0.00 90)"
         ]
       },
       "crisp-ink": {
