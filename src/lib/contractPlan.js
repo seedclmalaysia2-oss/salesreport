@@ -300,3 +300,77 @@ export function tierWarnings(tiers) {
   }
   return [...new Set(out)];
 }
+
+// ----- live achievement against a saved contract -----
+
+const pctOfTarget = (r) => `${Math.round((Number(r) || 0) * 100)}%`;
+
+// How a saved contract is tracking against its target in the contract year: what
+// has been bought so far, where the year is heading (same seasonal projection the
+// proposal uses), which rebate tier that earns, and the monthly pace needed to
+// close the gap. Pure function of the dashboard rows.
+export function contractProgress(rec, rows) {
+  const payload = (rec && rec.payload) || {};
+  const year = rec && rec.contractYear;
+  const target = Number(payload.target) || 0;
+  const names = Array.isArray(payload.customerNames) && payload.customerNames.length
+    ? payload.customerNames
+    : [rec && rec.title].filter(Boolean);
+  const a = analyse(rows, names, year);
+  const achieved = a.ytd;
+  const projected = a.projected;
+  const m = a.monthsReported;
+  const remainingMonths = Math.max(0, 12 - m);
+  const pct = target > 0 ? achieved / target : 0;
+  const projectedPct = target > 0 ? projected / target : 0;
+  const balance = Math.max(0, target - achieved);
+  const paceNow = m > 0 ? achieved / m : 0;
+  const paceNeeded = remainingMonths > 0 ? balance / remainingMonths : 0;
+  const tiers = tierCosts(target, payload.tiers).sort((x, y) => x.sales - y.sales);
+  const reached = [...tiers].reverse().find((t) => t.sales > 0 && achieved >= t.sales) || null;
+  const onTrack = [...tiers].reverse().find((t) => t.sales > 0 && projected >= t.sales) || null;
+  const nextTier = tiers.find((t) => t.sales > 0 && achieved < t.sales) || null;
+  let status = "none";
+  if (target > 0 && m > 0) {
+    if (pct >= 1) status = "met";
+    else if (projectedPct >= 1.05) status = "ahead";
+    else if (projectedPct >= 1) status = "ontrack";
+    else if (projectedPct >= 0.9) status = "risk";
+    else status = "behind";
+  }
+  return {
+    year, target, achieved, projected, m, remainingMonths,
+    pct, projectedPct, balance, paceNow, paceNeeded,
+    tiers, reached, onTrack, nextTier, status,
+    method: a.method, lastYear: a.lastYear, yoyYtd: a.yoyYtd,
+    hasData: m > 0, months: a.months, branches: a.branches,
+  };
+}
+
+// Where tracking contracts rank: the ones in trouble come first.
+export const PROGRESS_ORDER = { behind: 0, risk: 1, ontrack: 2, ahead: 3, met: 4, none: 5 };
+
+// One-line, behaviour-based recommendation for a contract's progress.
+export function progressNote(p) {
+  if (!p || p.target <= 0) return "No target set, so there is nothing to track yet.";
+  if (!p.hasData) return `No ${p.year} purchases reported yet against the ${rmShort(p.target)} target.`;
+  const months = (n) => `${n} month${n === 1 ? "" : "s"}`;
+  const heading = `heading for ${rmShort(p.projected)} (${pctOfTarget(p.projectedPct)} of target)`;
+  if (p.status === "met") {
+    return p.nextTier
+      ? `Target met at ${rmShort(p.achieved)}. ${rmShort(p.nextTier.sales - p.achieved)} more earns the ${p.nextTier.pct}% tier.`
+      : `Target met at ${rmShort(p.achieved)} — top rebate tier reached.`;
+  }
+  if (p.status === "ahead") {
+    return `Ahead — ${heading}. ${rmShort(p.balance)} to the target; the current ${rmShort(p.paceNow)}/mo pace covers it.`;
+  }
+  if (p.status === "ontrack") {
+    return `On track — ${heading}. ${rmShort(p.balance)} to go: about ${rmShort(p.paceNeeded)}/mo over the last ${months(p.remainingMonths)}, near the ${rmShort(p.paceNow)}/mo bought so far.`;
+  }
+  if (p.status === "risk") {
+    return `At risk — ${heading}, about ${rmShort(Math.max(0, p.target - p.projected))} short. Lift buying from ${rmShort(p.paceNow)}/mo to ${rmShort(p.paceNeeded)}/mo for the last ${months(p.remainingMonths)}.`;
+  }
+  return p.nextTier
+    ? `Behind — ${heading}. Even the ${p.nextTier.pct}% tier is ${rmShort(p.nextTier.sales - p.achieved)} away; it needs about ${rmShort(p.paceNeeded)}/mo against ${rmShort(p.paceNow)}/mo now.`
+    : `Behind — ${heading}. Closing the ${rmShort(p.balance)} gap needs ${rmShort(p.paceNeeded)}/mo against ${rmShort(p.paceNow)}/mo now.`;
+}

@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import ContractPaper, { rmFull, MONTH_NAMES } from "./ContractPaper.jsx";
 import { supabaseStore } from "./lib/contractStore.js";
 import { CHAINS, chainBranches } from "./lib/chains.js";
-import { rmShort, pctText, niceRound } from "./lib/contractPlan.js";
+import { rmShort, pctText, niceRound, contractProgress, progressNote, PROGRESS_ORDER } from "./lib/contractPlan.js";
 import {
   newDraft, computeCalc, rebase, setGrowth, setTarget, activeCustomers, recordFromDraft, draftFromRecord,
 } from "./lib/contractDraft.js";
@@ -120,6 +120,41 @@ function Stat({ label, value, note }) {
   );
 }
 
+// ---------- achievement meter ----------
+
+const STATUS_UI = {
+  met: { label: "Target met", tone: "ok" },
+  ahead: { label: "Ahead", tone: "ok" },
+  ontrack: { label: "On track", tone: "ok" },
+  risk: { label: "At risk", tone: "watch" },
+  behind: { label: "Behind", tone: "bad" },
+  none: { label: "Not started", tone: "muted" },
+};
+const TONE_PILL = { ok: "bg-ok/15 text-ok", watch: "bg-watch/15 text-watch", bad: "bg-bad/15 text-bad", muted: "bg-wash text-muted" };
+const TONE_FILL = { ok: "bg-ok", watch: "bg-watch", bad: "bg-bad", muted: "bg-track" };
+
+// A horizontal meter: the status-coloured fill is what has been bought, faint
+// ticks mark the rebate tiers, a firm line marks 100% of target, and the caret
+// above shows where the year is projected to land.
+function ProgressMeter({ p }) {
+  const topAt = p.tiers.length ? p.tiers[p.tiers.length - 1].at : 1;
+  const scaleMax = Math.max(1, topAt, p.pct, p.projectedPct) || 1;
+  const at = (v) => `${Math.min(100, Math.max(0, (v / scaleMax) * 100))}%`;
+  const fill = TONE_FILL[STATUS_UI[p.status]?.tone] || "bg-track";
+  return (
+    <div className="relative mt-2 h-3 w-full" aria-hidden="true">
+      <div className="absolute inset-0 overflow-hidden rounded-full bg-track">
+        <div className={`h-full rounded-full ${fill}`} style={{ width: at(p.pct) }} />
+      </div>
+      {p.tiers.map((t, i) => (
+        <div key={i} className="absolute inset-y-0 w-px -translate-x-1/2 bg-ink/25" style={{ left: at(t.at) }} />
+      ))}
+      <div className="absolute -inset-y-0.5 w-0.5 -translate-x-1/2 rounded bg-ink/55" style={{ left: at(1) }} />
+      <div className="absolute -top-2 h-0 w-0 -translate-x-1/2 border-x-[4px] border-t-[6px] border-x-transparent border-t-ink" style={{ left: at(p.projectedPct) }} />
+    </div>
+  );
+}
+
 // ---------- finding a customer ----------
 
 function CustomerPicker({ customers, onPick, placeholder = "Find a customer", autoFocus = false, id }) {
@@ -205,6 +240,10 @@ function Editor({ draft, setDraft, rows, customers, template, onBack, onSave, sa
   const lockedFinal = !canFinalize && draft.status === "final";
   const calc = useMemo(() => computeCalc(draft, rows), [draft, rows]);
   const a = calc.analysis;
+  const prog = useMemo(
+    () => contractProgress({ contractYear: draft.contractYear, title: draft.title, payload: { target: draft.target, tiers: draft.tiers, customerNames: draft.customerNames } }, rows),
+    [draft.contractYear, draft.title, draft.target, draft.tiers, draft.customerNames, rows],
+  );
   const [open, setOpen] = useState({ who: true, year: true, target: true, rebate: true, incentives: false, terms: false, details: false });
   const [focusKey, setFocusKey] = useState(null);
   const [pane, setPane] = useState("edit");
@@ -576,6 +615,21 @@ function Editor({ draft, setDraft, rows, customers, template, onBack, onSave, sa
         )}
       </div>
 
+      {prog.hasData && prog.target > 0 && (
+        <div className="mb-4 grid gap-1.5 rounded-md border border-line px-3 py-3">
+          <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+            <span className="text-sm font-semibold text-ink">{prog.year} progress</span>
+            <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${TONE_PILL[STATUS_UI[prog.status].tone]}`}>{STATUS_UI[prog.status].label}</span>
+          </div>
+          <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 text-xs text-muted">
+            <span><span className="font-metric text-base font-bold text-ink">{rmShort(prog.achieved)}</span> of {rmShort(prog.target)} · <span className="font-metric">{Math.round(prog.pct * 100)}%</span></span>
+            <span>Balance <span className="font-metric text-ink">{rmShort(prog.balance)}</span> · projecting <span className="font-metric">{rmShort(prog.projected)}</span></span>
+          </div>
+          <ProgressMeter p={prog} />
+          <p className="mt-0.5 text-xs leading-relaxed text-muted">{progressNote(prog)}</p>
+        </div>
+      )}
+
       {draft.active === false && (
         <div role="status" className="mb-4 grid gap-2 rounded-md border border-bad/40 bg-bad/10 px-3 py-2.5 text-sm text-ink">
           <p><strong className="font-semibold">Inactive:</strong> this customer is not continuing. The contract is kept for the record and left out of the suggestions for new proposals.</p>
@@ -769,7 +823,7 @@ function ImportPanel({ customers, records, template, onSave, onDone, disabled })
 
 // ---------- home ----------
 
-function Home({ customers, baseYear, contractYear, records, listState, template, onCustomer, onGroup, onCustomGroup, onProspect, onOpen, onDelete, onSetActive, onTemplate, onResetTemplate, onImportSave, onImportDone, busy, privileged = true }) {
+function Home({ customers, rows, baseYear, contractYear, records, listState, template, onCustomer, onGroup, onCustomGroup, onProspect, onOpen, onDelete, onSetActive, onTemplate, onResetTemplate, onImportSave, onImportDone, busy, privileged = true }) {
   const fileRef = useRef(null);
   // Already covered for the year, or not continuing: neither needs a new proposal.
   const contracted = useMemo(() => new Set(records.filter((r) => r.contractYear === contractYear || !isActive(r)).flatMap((r) => [r.title, ...(r.payload?.customerNames || [])]).map((n) => String(n).toLowerCase())), [records, contractYear]);
@@ -789,6 +843,16 @@ function Home({ customers, baseYear, contractYear, records, listState, template,
     for (const c of customers) for (const x of c.reps || []) if (!n.has(repKey(x))) n.set(repKey(x), 0);
     return [...n.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
   }, [records, customers]);
+  // Active contracts measured against the contract year's actual purchases, the
+  // ones falling behind first. Only contracts whose year has sales are tracked.
+  const tracking = useMemo(
+    () => records
+      .filter((r) => isActive(r) && (salesman === "all" || repKey(r.payload?.salesperson) === salesman))
+      .map((r) => ({ r, p: contractProgress(r, rows) }))
+      .filter(({ p }) => p.hasData && p.target > 0)
+      .sort((a, b) => (PROGRESS_ORDER[a.p.status] - PROGRESS_ORDER[b.p.status]) || (a.p.projectedPct - b.p.projectedPct)),
+    [records, rows, salesman],
+  );
   const [yearSel, setYearSel] = useState("all");
   const ofRep = records.filter((r) => inRep([repKey(r.payload?.salesperson)]));
   // Contract years that exist for this salesperson, newest first.
@@ -848,6 +912,36 @@ function Home({ customers, baseYear, contractYear, records, listState, template,
           {uncontracted.length > suggestions.length && (
             <p className="text-xs text-faint">The {suggestions.length} biggest of {uncontracted.length} {salesman === "all" ? "" : `${repLabel(salesman)} `}accounts with sales but no {contractYear} contract.</p>
           )}
+        </section>
+      )}
+
+      {tracking.length > 0 && (
+        <section aria-labelledby="ct-track" className="grid gap-3">
+          <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+            <h3 id="ct-track" className="text-sm font-semibold text-ink">Contract tracking</h3>
+            <p className="text-xs text-faint">{tracking.length} active contract{tracking.length === 1 ? "" : "s"} measured against purchases, the ones falling behind first.</p>
+          </div>
+          <ul className="grid gap-2 sm:grid-cols-2">
+            {tracking.map(({ r, p }) => {
+              const ui = STATUS_UI[p.status] || STATUS_UI.none;
+              return (
+                <li key={r.id}>
+                  <button type="button" onClick={() => onOpen(r)} className="grid w-full gap-1.5 rounded-md border border-line px-3 py-2.5 text-left hover:bg-wash focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent">
+                    <div className="flex items-baseline justify-between gap-3">
+                      <span className="min-w-0 truncate text-sm font-semibold text-ink">{r.title}</span>
+                      <span className={`shrink-0 rounded-full px-2 py-0.5 text-xs font-semibold ${TONE_PILL[ui.tone]}`}>{ui.label}</span>
+                    </div>
+                    <div className="flex items-baseline justify-between gap-3 text-xs text-muted">
+                      <span><span className="font-metric text-ink">{rmShort(p.achieved)}</span> of <span className="font-metric">{rmShort(p.target)}</span> · <span className="font-metric">{Math.round(p.pct * 100)}%</span></span>
+                      <span className="shrink-0 font-metric">{p.reached ? `${p.reached.pct}% tier` : "no tier yet"}</span>
+                    </div>
+                    <ProgressMeter p={p} />
+                    <p className="mt-0.5 text-xs leading-relaxed text-muted">{progressNote(p)}</p>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
         </section>
       )}
 
@@ -1125,6 +1219,7 @@ export default function ContractsTab({ data, year, user, tk, store = supabaseSto
           )}
           <Home
             customers={customers}
+            rows={rows}
             baseYear={baseYear}
             contractYear={contractYear}
             records={records}
