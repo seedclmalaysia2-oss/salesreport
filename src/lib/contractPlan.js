@@ -355,11 +355,20 @@ export function progressNote(p) {
   if (!p || p.target <= 0) return "No target set, so there is nothing to track yet.";
   if (!p.hasData) return `No ${p.year} purchases reported yet against the ${rmShort(p.target)} target.`;
   const months = (n) => `${n} month${n === 1 ? "" : "s"}`;
+  const closed = p.remainingMonths === 0; // every month of the year is in; no pace left to set
   const heading = `heading for ${rmShort(p.projected)} (${pctOfTarget(p.projectedPct)} of target)`;
   if (p.status === "met") {
-    return p.nextTier
+    return p.nextTier && !closed
       ? `Target met at ${rmShort(p.achieved)}. ${rmShort(p.nextTier.sales - p.achieved)} more earns the ${p.nextTier.pct}% tier.`
-      : `Target met at ${rmShort(p.achieved)} — top rebate tier reached.`;
+      : `Target met at ${rmShort(p.achieved)} — ${pctOfTarget(p.pct)} of target${p.reached ? `, ${p.reached.pct}% rebate earned` : ""}.`;
+  }
+  if (closed) {
+    const tier = p.reached
+      ? `${p.reached.pct}% rebate earned`
+      : p.nextTier
+        ? `${rmShort(p.nextTier.sales - p.achieved)} short of even the ${p.nextTier.pct}% tier`
+        : "no rebate tier reached";
+    return `${rmShort(p.achieved)} in, ${pctOfTarget(p.pct)} of the ${rmShort(p.target)} target (${rmShort(p.balance)} under) — ${tier}.`;
   }
   if (p.status === "ahead") {
     return `Ahead — ${heading}. ${rmShort(p.balance)} to the target; the current ${rmShort(p.paceNow)}/mo pace covers it.`;
