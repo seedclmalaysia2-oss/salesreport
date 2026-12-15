@@ -549,7 +549,7 @@ function Editor({ draft, setDraft, rows, customers, template, onBack, onSave, sa
       <div className="mb-4 flex flex-wrap items-center gap-x-4 gap-y-2">
         <button type="button" onClick={onBack} className="text-sm font-semibold text-muted hover:text-ink focus-visible:outline-2 focus-visible:outline-accent">← All contracts</button>
         <h2 className="min-w-0 basis-full truncate text-lg font-bold tracking-tight text-ink sm:flex-1 sm:basis-0">{draft.title || "Untitled contract"}</h2>
-        <span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${draft.status === "final" ? "bg-ok/15 text-ok" : "bg-wash text-muted"}`}>{draft.status === "final" ? "Final" : "Draft"}</span>
+        <span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${draft.status === "final" ? "bg-ink/10 text-ink" : "bg-wash text-muted"}`}>{draft.status === "final" ? "Final" : "Draft"}</span>
         <div role="group" aria-label="Active or inactive" className="inline-flex overflow-hidden rounded-full border border-line text-xs font-semibold">
           {[[true, "Active"], [false, "Inactive"]].map(([v, l]) => (
             <button key={l} type="button" aria-pressed={draft.active !== false === v} onClick={() => patch({ active: v })}
@@ -764,10 +764,11 @@ function Home({ customers, baseYear, contractYear, records, listState, template,
   const contracted = useMemo(() => new Set(records.filter((r) => r.contractYear === contractYear || !isActive(r)).flatMap((r) => [r.title, ...(r.payload?.customerNames || [])]).map((n) => String(n).toLowerCase())), [records, contractYear]);
   const [salesman, setSalesman] = useState("all");
   const inRep = (keys) => salesman === "all" || keys.includes(salesman);
-  const suggestions = useMemo(
-    () => customers.filter((c) => c.cur > 0 && !contracted.has(c.name.toLowerCase()) && inRep([...(c.reps || [])].map(repKey))).slice(0, 6),
+  const uncontracted = useMemo(
+    () => customers.filter((c) => c.cur > 0 && !contracted.has(c.name.toLowerCase()) && inRep([...(c.reps || [])].map(repKey))),
     [customers, contracted, salesman], // eslint-disable-line react-hooks/exhaustive-deps
   );
+  const suggestions = uncontracted.slice(0, 6);
   const [filter, setFilter] = useState("all");
   const [activity, setActivity] = useState("active");
   // Everyone who has a contract or sells to a customer, busiest first.
@@ -796,7 +797,7 @@ function Home({ customers, baseYear, contractYear, records, listState, template,
         <p className="mt-1 text-sm leading-relaxed text-muted">Turn {baseYear} results into a {contractYear} proposal and contract. Pick who it's for; the target and rebate tiers start from the dashboard's numbers, with the reason beside each suggestion, and everything stays editable.</p>
       </header>
 
-      {salesmen.length > 0 && (
+      {salesmen.length > 1 && (
         <section aria-labelledby="ct-by-rep" className="grid gap-2">
           <h3 id="ct-by-rep" className="text-sm font-semibold text-ink">By salesperson</h3>
           <div className="flex flex-wrap gap-1.5" role="group" aria-label="Filter by salesperson">
@@ -832,6 +833,9 @@ function Home({ customers, baseYear, contractYear, records, listState, template,
               </li>
             ))}
           </ul>
+          {uncontracted.length > suggestions.length && (
+            <p className="text-xs text-faint">The {suggestions.length} biggest of {uncontracted.length} {salesman === "all" ? "" : `${repLabel(salesman)} `}accounts with sales but no {contractYear} contract.</p>
+          )}
         </section>
       )}
 
@@ -876,7 +880,7 @@ function Home({ customers, baseYear, contractYear, records, listState, template,
                     <td className="px-3 py-2 text-muted">{r.payload?.salesperson ? repLabel(repKey(r.payload.salesperson)) : "—"}</td>
                     <td className="px-3 py-2 font-metric text-xs text-muted">{r.contractYear}</td>
                     <td className="px-3 py-2 text-right font-metric text-xs text-ink">{r.payload?.target ? rmShort(r.payload.target) : "—"}</td>
-                    <td className="px-3 py-2"><span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${r.status === "final" ? "bg-ok/15 text-ok" : "bg-wash text-muted"}`}>{r.status === "final" ? "Final" : "Draft"}</span></td>
+                    <td className="px-3 py-2"><span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${r.status === "final" ? "bg-ink/10 text-ink" : "bg-wash text-muted"}`}>{r.status === "final" ? "Final" : "Draft"}</span></td>
                     <td className="px-3 py-2"><button type="button" onClick={() => onSetActive(r, !isActive(r))} title={isActive(r) ? "Mark as not continuing" : "Mark as continuing again"} className={`rounded-full border px-2.5 py-0.5 text-xs font-semibold focus-visible:outline-2 focus-visible:outline-accent ${isActive(r) ? "border-ok/40 text-ok hover:bg-ok/10" : "border-bad/40 text-bad hover:bg-bad/10"}`}>{isActive(r) ? "Active" : "Inactive"}</button></td>
                     <td className="px-3 py-2 text-xs text-muted">{whenText(r.updatedAt)}</td>
                     <td className="px-3 py-2 text-right">{(privileged || r.status !== "final") && <button type="button" aria-label={`Delete ${r.title}`} onClick={() => onDelete(r)} className="text-faint hover:text-bad focus-visible:outline-2 focus-visible:outline-accent">✕</button>}</td>

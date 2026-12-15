@@ -23,6 +23,15 @@
   .ct-paper :where(ul, ol, dl, dd, h1, h2, h3, h4, p, table) { margin: 0; padding: 0; list-style: none; }
   .ct-paper :where(h1, h2, h3, h4) { font-size: inherit; font-weight: inherit; }
   .ct-paper table { border-collapse: collapse; }
+
+  /* Browser chrome carries the theme too: tinted selection and a slim themed
+     scrollbar in the workspace, instead of the OS defaults. */
+  .ct-root ::selection { background: rgba(var(--tint), 0.22); }
+  .ct-root { scrollbar-width: thin; scrollbar-color: rgba(var(--tint), 0.28) transparent; }
+  .ct-root ::-webkit-scrollbar { width: 10px; height: 10px; }
+  .ct-root ::-webkit-scrollbar-track { background: transparent; }
+  .ct-root ::-webkit-scrollbar-thumb { background: rgba(var(--tint), 0.22); border: 2px solid transparent; border-radius: 9999px; background-clip: padding-box; }
+  .ct-root ::-webkit-scrollbar-thumb:hover { background: rgba(var(--tint), 0.36); border: 2px solid transparent; border-radius: 9999px; background-clip: padding-box; }
 }
 
 @theme inline {
