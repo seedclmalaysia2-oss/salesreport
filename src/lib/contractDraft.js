@@ -167,8 +167,14 @@ export function setTarget(draft, rows, target) {
 // Saved form <-> draft. The row holds the headline fields; the payload holds the rest.
 export function recordFromDraft(draft) {
   const { id, ...payload } = draft;
-  return { id, title: draft.title || "Untitled contract", kind: draft.kind, baseYear: draft.baseYear, contractYear: draft.contractYear, status: draft.status, payload };
+  // sp is the owning salesperson used by RLS to scope a rep to their own
+  // customers; it is set at save time, not edited in the form.
+  return { id, title: draft.title || "Untitled contract", kind: draft.kind, baseYear: draft.baseYear, contractYear: draft.contractYear, status: draft.status, sp: draft.sp ?? null, payload };
 }
 export function draftFromRecord(rec) {
-  return { ...DRAFT_DEFAULTS, ...rec.payload, id: rec.id, kind: rec.kind, title: rec.title, baseYear: rec.baseYear, contractYear: rec.contractYear, status: rec.status };
+  const base = { ...DRAFT_DEFAULTS, ...rec.payload, id: rec.id, kind: rec.kind, title: rec.title, baseYear: rec.baseYear, contractYear: rec.contractYear, status: rec.status };
+  // Carry the owner sp only when the record has one, so a draft that never had
+  // an owner round-trips unchanged.
+  if (rec.sp != null) base.sp = rec.sp;
+  return base;
 }

@@ -522,7 +522,10 @@ export default function Dashboard({ data: incomingData, user, brandsLoading, onL
     "overview","monthly","team","customers","analysis","yoy","drilldown",
     "brands","products","cohort","heatmap","roi","consignment","targets",
     ...(user?.isAdmin ? ["report"] : []),
-    ...(user?.canUpload ? ["contracts", "data"] : []),
+    // Contracts: every mapped salesperson gets it for their own customers (RLS
+    // scopes what they see; 0028). Data stays admin/uploader-only.
+    ...((user?.canUpload || user?.sp) ? ["contracts"] : []),
+    ...(user?.canUpload ? ["data"] : []),
     ...(user?.isAdmin ? ["users"] : []),
   ];
   const onTablistKeyDown = (e) => {
@@ -2236,7 +2239,7 @@ export default function Dashboard({ data: incomingData, user, brandsLoading, onL
           </Suspense>
         )}
 
-        {tab === "contracts" && user?.canUpload && (
+        {tab === "contracts" && (user?.canUpload || user?.sp) && (
           <Suspense fallback={<div style={{padding:40,textAlign:"center",color:"rgba(var(--tint),0.6)"}}>Loading contracts…</div>}>
             <ContractsTab data={data} year={selectedYear} user={user} tk={tk} />
           </Suspense>

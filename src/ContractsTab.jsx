@@ -199,7 +199,10 @@ function PaperViewport({ children }) {
 
 // ---------- the editor ----------
 
-function Editor({ draft, setDraft, rows, customers, template, onBack, onSave, saving, dirty, canSave, notice, setNotice, setupMessage }) {
+function Editor({ draft, setDraft, rows, customers, template, onBack, onSave, saving, dirty, canSave, notice, setNotice, setupMessage, canFinalize = true }) {
+  // A rep can save drafts for their own customers but not mark a contract final.
+  // Once an admin has finalised one, a rep can only view and print it.
+  const lockedFinal = !canFinalize && draft.status === "final";
   const calc = useMemo(() => computeCalc(draft, rows), [draft, rows]);
   const a = calc.analysis;
   const [open, setOpen] = useState({ who: true, year: true, target: true, rebate: true, incentives: false, terms: false, details: false });
@@ -553,9 +556,13 @@ function Editor({ draft, setDraft, rows, customers, template, onBack, onSave, sa
               className={`px-3 py-1 ${(draft.active !== false) === v ? (v ? "bg-ok/15 text-ok" : "bg-bad/15 text-bad") : "text-muted hover:bg-wash"}`}>{l}</button>
           ))}
         </div>
-        {dirty && <span className="text-xs text-watch">Unsaved changes</span>}
-        <button type="button" className={btnCls} disabled={saving || !canSave} onClick={() => onSave("draft")}>{saving ? "Saving…" : "Save draft"}</button>
-        <button type="button" className={primaryCls} disabled={saving || !canSave} onClick={() => onSave("final")}>{draft.status === "final" ? "Save final" : "Mark final"}</button>
+        {dirty && !lockedFinal && <span className="text-xs text-watch">Unsaved changes</span>}
+        {lockedFinal
+          ? <span className="text-xs text-muted">Finalised — only an admin can change this.</span>
+          : <button type="button" className={btnCls} disabled={saving || !canSave} onClick={() => onSave("draft")}>{saving ? "Saving…" : "Save draft"}</button>}
+        {canFinalize && (
+          <button type="button" className={primaryCls} disabled={saving || !canSave} onClick={() => onSave("final")}>{draft.status === "final" ? "Save final" : "Mark final"}</button>
+        )}
       </div>
 
       {draft.active === false && (
@@ -751,7 +758,7 @@ function ImportPanel({ customers, records, template, onSave, onDone, disabled })
 
 // ---------- home ----------
 
-function Home({ customers, baseYear, contractYear, records, listState, template, onCustomer, onGroup, onProspect, onOpen, onDelete, onSetActive, onTemplate, onResetTemplate, onImportSave, onImportDone, busy }) {
+function Home({ customers, baseYear, contractYear, records, listState, template, onCustomer, onGroup, onProspect, onOpen, onDelete, onSetActive, onTemplate, onResetTemplate, onImportSave, onImportDone, busy, privileged = true }) {
   const fileRef = useRef(null);
   // Already covered for the year, or not continuing: neither needs a new proposal.
   const contracted = useMemo(() => new Set(records.filter((r) => r.contractYear === contractYear || !isActive(r)).flatMap((r) => [r.title, ...(r.payload?.customerNames || [])]).map((n) => String(n).toLowerCase())), [records, contractYear]);
@@ -806,10 +813,10 @@ function Home({ customers, baseYear, contractYear, records, listState, template,
         <h3 id="ct-start" className="text-sm font-semibold text-ink">Start a {contractYear} contract</h3>
         <div className="flex flex-wrap items-start gap-3">
           <div className="w-full max-w-md"><CustomerPicker id="ct-home-pick" customers={customers} onPick={onCustomer} placeholder="Find an existing customer…" /></div>
-          <button type="button" className={btnCls} onClick={onGroup}>G&A Retails group</button>
+          {privileged && <button type="button" className={btnCls} onClick={onGroup}>G&A Retails group</button>}
           <button type="button" className={btnCls} onClick={onProspect}>New prospect</button>
         </div>
-        <p className="text-xs text-faint">Existing customer: one ECP. G&A Retails: Jac's Optometry, Dr. Specs, Mag Eyewear, Optics 81, Max Vision and Specs House on one total target.</p>
+        <p className="text-xs text-faint">Existing customer: one ECP.{privileged ? " G&A Retails: Jac's Optometry, Dr. Specs, Mag Eyewear, Optics 81, Max Vision and Specs House on one total target." : ""}</p>
       </section>
 
       {suggestions.length > 0 && (
@@ -872,7 +879,7 @@ function Home({ customers, baseYear, contractYear, records, listState, template,
                     <td className="px-3 py-2"><span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${r.status === "final" ? "bg-ok/15 text-ok" : "bg-wash text-muted"}`}>{r.status === "final" ? "Final" : "Draft"}</span></td>
                     <td className="px-3 py-2"><button type="button" onClick={() => onSetActive(r, !isActive(r))} title={isActive(r) ? "Mark as not continuing" : "Mark as continuing again"} className={`rounded-full border px-2.5 py-0.5 text-xs font-semibold focus-visible:outline-2 focus-visible:outline-accent ${isActive(r) ? "border-ok/40 text-ok hover:bg-ok/10" : "border-bad/40 text-bad hover:bg-bad/10"}`}>{isActive(r) ? "Active" : "Inactive"}</button></td>
                     <td className="px-3 py-2 text-xs text-muted">{whenText(r.updatedAt)}</td>
-                    <td className="px-3 py-2 text-right"><button type="button" aria-label={`Delete ${r.title}`} onClick={() => onDelete(r)} className="text-faint hover:text-bad focus-visible:outline-2 focus-visible:outline-accent">✕</button></td>
+                    <td className="px-3 py-2 text-right">{(privileged || r.status !== "final") && <button type="button" aria-label={`Delete ${r.title}`} onClick={() => onDelete(r)} className="text-faint hover:text-bad focus-visible:outline-2 focus-visible:outline-accent">✕</button>}</td>
                   </tr>
                 ))}
               </tbody>
@@ -881,8 +888,9 @@ function Home({ customers, baseYear, contractYear, records, listState, template,
         )}
       </section>
 
-      <ImportPanel customers={customers} records={records} template={template} onSave={onImportSave} onDone={onImportDone} disabled={!!listState.setup} />
+      {privileged && <ImportPanel customers={customers} records={records} template={template} onSave={onImportSave} onDone={onImportDone} disabled={!!listState.setup} />}
 
+      {privileged && (
       <section aria-labelledby="ct-wording" className="grid max-w-2xl gap-2 border-t border-line pt-5">
         <h3 id="ct-wording" className="text-sm font-semibold text-ink">Contract wording</h3>
         <p className="text-sm leading-relaxed text-muted">
@@ -897,6 +905,7 @@ function Home({ customers, baseYear, contractYear, records, listState, template,
           {template?.source && <button type="button" className={btnCls} onClick={onResetTemplate}>Use built-in terms</button>}
         </div>
       </section>
+      )}
     </div>
   );
 }
@@ -907,12 +916,42 @@ export default function ContractsTab({ data, year, user, tk, store = supabaseSto
   const rows = useMemo(() => (data?.customers || []).filter((r) => r && r.customer), [data]);
   const baseYear = year;
   const contractYear = baseYear + 1;
-  const customers = useMemo(
+  const allCustomers = useMemo(
     () => [...activeCustomers(rows, baseYear).values()]
       .filter((c) => !chainBranches([c.name]).some((b) => b.sure))
       .sort((a, b) => (b.cur || b.prev) - (a.cur || a.prev)),
     [rows, baseYear],
   );
+
+  // Admins and uploaders manage every customer's contract and may mark one final.
+  // A rep works only their own customers (own sp + any managed sps) and can save
+  // drafts, never finalise. RLS (0028) is the real control; this just shapes the UI.
+  const privileged = !!user?.canUpload;
+  const canFinalize = privileged;
+  const visibleKeys = useMemo(
+    () => new Set([user?.sp, ...(user?.managedSps || [])].filter(Boolean).map(repKey)),
+    [user],
+  );
+  const customers = useMemo(
+    () => privileged
+      ? allCustomers
+      : allCustomers.filter((c) => (c.reps || []).map(repKey).some((k) => visibleKeys.has(k))),
+    [privileged, allCustomers, visibleKeys],
+  );
+
+  // The owning salesperson stamped on a saved contract, in the sp namespace RLS
+  // scopes by. A rep owns only their own sp; a privileged user keeps the existing
+  // owner, else assigns it to the customer's first rep so that rep can see it.
+  const resolveOwnerSp = (d) => {
+    if (!privileged) return user?.sp || null;
+    if (d?.sp) return d.sp;
+    const active = activeCustomers(rows, baseYear);
+    for (const n of d?.customerNames || []) {
+      const rep = [...(active.get(n)?.reps || [])][0];
+      if (rep) return rep;
+    }
+    return null;
+  };
 
   const [records, setRecords] = useState([]);
   const [listState, setListState] = useState({ loading: true, error: null, setup: false });
@@ -965,7 +1004,7 @@ export default function ContractsTab({ data, year, user, tk, store = supabaseSto
     setSaving(true);
     setNotice(null);
     try {
-      const next = { ...draft, status };
+      const next = { ...draft, status, sp: resolveOwnerSp(draft) };
       const rec = await store.save(recordFromDraft(next));
       const saved = { ...next, id: rec.id };
       setDraft(saved);
@@ -1036,6 +1075,7 @@ export default function ContractsTab({ data, year, user, tk, store = supabaseSto
           notice={notice}
           setNotice={setNotice}
           setupMessage={listState.setup ? listState.error : null}
+          canFinalize={canFinalize}
         />
       ) : (
         <>
@@ -1060,6 +1100,7 @@ export default function ContractsTab({ data, year, user, tk, store = supabaseSto
             onResetTemplate={resetTemplate}
             onImportSave={async (recs) => { await store.saveMany(recs); await reload(); }}
             onImportDone={(text) => setNotice({ tone: "ok", text })}
+            privileged={privileged}
           />
         </>
       )}

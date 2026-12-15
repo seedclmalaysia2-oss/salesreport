@@ -12,10 +12,15 @@ const isMissingTable = (e) => e?.code === "42P01" || e?.code === "PGRST205" || /
 function explain(error) {
   if (isMissingTable(error)) return { setup: true, message: MISSING };
   if (error?.code === "42501" || /row-level security|permission denied/i.test(error?.message || "")) {
-    return { message: "You don't have permission to save contracts. Ask an admin to give you upload access." };
+    return { message: "You don't have permission to save this contract. Reps can only save drafts for their own customers; marking final and other customers are an admin's job." };
   }
   return { message: error?.message || "Something went wrong talking to the database." };
 }
+
+// Read columns deliberately omit sp: RLS (0028) scopes rows by owner server-side
+// and the UI never shows the raw owner, so reads keep working even if a deploy
+// lands before migration 0028 adds the column. Writes still set sp (below).
+const COLS = "id,title,kind,base_year,contract_year,status,payload,updated_at";
 
 const toRecord = (row) => ({
   id: row.id,
@@ -24,6 +29,7 @@ const toRecord = (row) => ({
   baseYear: row.base_year,
   contractYear: row.contract_year,
   status: row.status,
+  sp: row.sp ?? null,
   updatedAt: row.updated_at,
   payload: row.payload || {},
 });
@@ -32,7 +38,7 @@ export const supabaseStore = {
   async list() {
     const { data, error } = await supabase
       .from("sales_contracts")
-      .select("id,title,kind,base_year,contract_year,status,payload,updated_at")
+      .select(COLS)
       .order("updated_at", { ascending: false })
       .limit(500);
     if (error) throw explain(error);
@@ -47,13 +53,14 @@ export const supabaseStore = {
       base_year: c.baseYear,
       contract_year: c.contractYear,
       status: c.status || "draft",
+      sp: c.sp ?? null,
       payload: c.payload,
       updated_at: new Date().toISOString(),
     };
     const q = c.id
       ? supabase.from("sales_contracts").update(row).eq("id", c.id)
       : supabase.from("sales_contracts").insert(row);
-    const { data, error } = await q.select("id,title,kind,base_year,contract_year,status,payload,updated_at").single();
+    const { data, error } = await q.select(COLS).single();
     if (error) throw explain(error);
     return toRecord(data);
   },
@@ -67,6 +74,7 @@ export const supabaseStore = {
       base_year: c.baseYear,
       contract_year: c.contractYear,
       status: c.status || "draft",
+      sp: c.sp ?? null,
       payload: c.payload,
       updated_at: now,
     }));

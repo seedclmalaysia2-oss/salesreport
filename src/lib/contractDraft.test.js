@@ -146,4 +146,16 @@ describe("saving", () => {
     expect(rec.payload.id).toBeUndefined();
     expect(draftFromRecord({ ...rec, payload: JSON.parse(JSON.stringify(rec.payload)) })).toEqual(d);
   });
+
+  it("carries the owner sp when set, and omits it when not", () => {
+    // A draft with no owner: record gets sp:null and the draft stays owner-less.
+    const plain = recordFromDraft(make({ kind: "ecp", name: "A OPTICS" }));
+    expect(plain.sp).toBe(null);
+    expect("sp" in draftFromRecord({ ...plain, payload: {} })).toBe(false);
+
+    // A stamped owner round-trips both ways.
+    const owned = recordFromDraft({ ...make({ kind: "ecp", name: "A OPTICS" }), sp: "Alan" });
+    expect(owned.sp).toBe("Alan");
+    expect(draftFromRecord(owned).sp).toBe("Alan");
+  });
 });
