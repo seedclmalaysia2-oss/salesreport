@@ -113,6 +113,17 @@ export default function CustomerBrandTab({ rows, year, years, setYear, selectedS
 
   const list = view === "customers" ? customers : brands;
   const maxBrand = brands.length ? brands[0].total : 0;
+  // Sales-amount (RM) total of the rows currently shown. Always the money figure
+  // — item.total follows the Revenue/Quantity toggle, so we sum each row's .amt
+  // from its breakdown instead. Follows the search box (unlike the header's
+  // rollup.total), and covers the full filtered set, not just the visible slice.
+  const listAmtTotal = useMemo(
+    () => list.reduce(
+      (a, it) => a + (view === "customers" ? it.brands : it.customers).reduce((s, x) => s + (Number(x.amt) || 0), 0),
+      0,
+    ),
+    [list, view],
+  );
 
   const gridCustomers = rollup.customers.slice(0, GRID_CUSTOMERS);
   const gridBrands = rollup.brands.slice(0, GRID_BRANDS);
@@ -306,6 +317,18 @@ export default function CustomerBrandTab({ rows, year, years, setYear, selectedS
             >
               Show {Math.min(PAGE, list.length - shown)} more of {(list.length - shown).toLocaleString("en-MY")} remaining
             </button>
+          )}
+
+          {view !== "grid" && list.length > 0 && (
+            <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded-lg bg-wash px-4 py-3 ring-1 ring-accent">
+              <span className="text-sm font-semibold text-ink">
+                Total sales amount
+                <span className="ml-1 font-normal text-muted">
+                  — {plural(list.length, view === "customers" ? "customer" : nounLc)}{q ? ` matching “${search.trim()}”` : ""}
+                </span>
+              </span>
+              <span className="font-metric text-lg font-bold tabular-nums text-ink">{money(listAmtTotal)}</span>
+            </div>
           )}
 
           {view === "grid" && (
