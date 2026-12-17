@@ -1184,7 +1184,9 @@ export default function Dashboard({ data: incomingData, user, brandsLoading, onL
           {user?.isAdmin && (
             <TabButton tabKey="report" active={tabState==="report"} onClick={()=>setTab("report")} accent>📄 HQ Report</TabButton>
           )}
-          {user?.canUpload && (
+          {/* Every mapped salesperson drafts contracts for their own customers (RLS 0028),
+              so the button follows the same rule as visibleTabKeys and the panel. */}
+          {(user?.canUpload || user?.sp) && (
             <TabButton tabKey="contracts" active={tabState==="contracts"} onClick={()=>setTab("contracts")} accent>📝 Contracts</TabButton>
           )}
           {user?.canUpload && (

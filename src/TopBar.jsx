@@ -26,6 +26,8 @@ export default function TopBar({ user, years, selectedYear, onYear, themeMode, o
   const name = user?.name || (user?.isAdmin ? "Admin" : user?.sp) || user?.email || "";
   const role = user?.isAdmin ? "Admin" : user?.canUpload ? "Uploader" : user?.sp ? `Sales · ${user.sp}` : "Sales";
   const dark = themeMode === "dark";
+  const buildText = build || "test build";
+  const buildShort = buildText.replace(/^\d{6}\s+/, "");
 
   return (
     <header className="tb">
@@ -60,7 +62,12 @@ export default function TopBar({ user, years, selectedYear, onYear, themeMode, o
             <span className="as-text"><span className="as-name">{HUB_APP.name}</span><span className="as-hint">{HUB_APP.hint}</span></span>
           </a>
         </TopMenu>
-        <span className="tb-build">{build || "test build"}</span>
+        {/* On a phone the badge keeps just "build 00215" so it still fits beside the
+            pill; the full label is in the account menu too (GM, 2026-12-17). */}
+        <span className="tb-build" title={buildText}>
+          <span className="tb-build-full">{buildText}</span>
+          <span className="tb-build-short">{buildShort}</span>
+        </span>
         <button type="button" className="tb-icon" onClick={onToggleTheme}
           aria-label={dark ? "Switch to light mode" : "Switch to dark mode"} title={dark ? "Light mode" : "Dark mode"}>
           {dark ? (
@@ -95,6 +102,7 @@ export default function TopBar({ user, years, selectedYear, onYear, themeMode, o
             <div className="um-who">
               <span className="um-name">{name}</span>
               <span className="um-role">{role}</span>
+              <span className="um-build">Version {buildText}</span>
             </div>
             <InstallApp className="um-item" />
             <button type="button" className="um-item" onClick={() => window.location.reload()}>

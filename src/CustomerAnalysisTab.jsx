@@ -163,8 +163,8 @@ function NoList({ user, onPreview, error }) {
       {user?.canUpload ? (
         <>
           <p className="text-sm leading-relaxed text-muted">
-            Upload <strong className="text-ink">Customer Data 2026.xlsx</strong> on the Data tab. Each new upload replaces the previous list.
-            Set it to “Everyone” there so salespeople can see this page too.
+            Upload <strong className="text-ink">Customer Data 2026.xlsx</strong> on the Data tab. Each new upload replaces the previous list,
+            and every salesperson who can see all teams sees this page from it.
           </p>
           <p className="text-sm leading-relaxed text-muted">Or open the file here to preview the analysis without saving it.</p>
           <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg bg-accent px-4 py-2 text-sm font-semibold text-white focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-accent">
@@ -173,7 +173,7 @@ function NoList({ user, onPreview, error }) {
           </label>
         </>
       ) : (
-        <p className="text-sm leading-relaxed text-muted">An admin needs to upload the customer list and share it with everyone.</p>
+        <p className="text-sm leading-relaxed text-muted">The customer list isn’t available to your account yet. Ask the admin to upload “Customer Data” on the Data tab.</p>
       )}
       {(msg || error) && <p className="text-sm text-bad">{msg || error}</p>}
     </div>
