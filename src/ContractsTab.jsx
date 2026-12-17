@@ -1070,7 +1070,9 @@ export default function ContractsTab({ data, year, user, tk, store = supabaseSto
   const customers = useMemo(
     () => privileged
       ? allCustomers
-      : allCustomers.filter((c) => (c.reps || []).map(repKey).some((k) => visibleKeys.has(k))),
+      // reps is a Set (activeCustomers), which has no .map: spread it first. This
+      // branch runs only for reps, so an admin never saw the crash.
+      : allCustomers.filter((c) => [...(c.reps || [])].map(repKey).some((k) => visibleKeys.has(k))),
     [privileged, allCustomers, visibleKeys],
   );
 
