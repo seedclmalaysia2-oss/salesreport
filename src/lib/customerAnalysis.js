@@ -34,9 +34,8 @@ export const SALES_ALIASES = {
   "PRO EYE OPTIQUE PLT": "1.0 PROVISION",
   "PRO EYE OPTIQUE-ADV": "1.0 PROVISION",
   // Old codes that stopped the month the new list code opened (2026).
-  // Take A Look pairing confirmed by the owner 2026-12-19.
-  "TAKE A LOOK OPTICAL": "TAKE A LOOK - KEPONG",
-  "TAKE A LOOK OPTOM": "TAKE A LOOK - KD",
+  // TAKE A LOOK OPTICAL / OPTOM / - KEPONG / - KD are four separate accounts
+  // (owner, 2026-12-19). Do not join them.
   "FORSIGHT OPTOMETRIST": "FORSIGHT OPT",
   "I LOOK OPTIC": "I LOOK GALLERY",
 };
