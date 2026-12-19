@@ -29,6 +29,10 @@ const FNAME_RE = new RegExp(`^(.+?) (\\d{4}) (Sales Analysis by customer|Stock S
 // prefix. Introduced when ops switched to a single team-wide export per year.
 const YEAR_ONLY_CUSTOMER_FNAME_RE = new RegExp(`^(\\d{4}) Sales Analysis by customer${STAMP}\\.xlsx$`, "i");
 
+// One brand file for all salespeople: '2026 Stock Sales Analysis - Summary by
+// Brand.xlsx'. Shared out per salesperson at sync time (lib/brandSplit.js).
+const YEAR_ONLY_BRAND_FNAME_RE = new RegExp(`^(\\d{4}) Stock Sales Analysis - Summary by Brand${STAMP}\\.xlsx$`, "i");
+
 // Same year-only customer export with the year moved to the END:
 // 'Sales Analysis 2026.xlsx' (optionally 'Sales Analysis by customer 2026.xlsx').
 // The naming the ops team now uses — treated identically to the year-first form.
@@ -88,6 +92,10 @@ export function parseFilename(name) {
     // No SP in the filename — mark as 'All' so the ingest path stays uniform
     // with the year-only exports the ops team now ships.
     return { sp: "All", year: parseInt(ym[1], 10), kind: "Sales Analysis by customer", periodLabel: ym[2] || null };
+  }
+  const yb = name.match(YEAR_ONLY_BRAND_FNAME_RE);
+  if (yb) {
+    return { sp: "All", year: parseInt(yb[1], 10), kind: "Stock Sales Analysis - Summary by Brand", periodLabel: yb[2] || null };
   }
   const say = name.match(SALES_ANALYSIS_YEAR_FNAME_RE);
   if (say) {
@@ -322,6 +330,21 @@ export function brandFileProblem(rows, parsed) {
   const names = [...new Set(parsed.map((p) => p.customer))];
   if (names.filter((n) => codes.has(n)).length > names.length / 2) {
     return `This report is grouped by Brand, so it has no customer names. ${want}`;
+  }
+  return null;
+}
+
+// The all-salespeople file replaces the whole year, so its printed period
+// ("Date : 01-Jan-26 To : 19-Dec-26") must start on 1 January of the year in its
+// name. Returns what is wrong, or null (also when no period is printed).
+export function brandPeriodProblem(rows, year) {
+  for (const row of (rows || []).slice(0, 8)) {
+    const cells = (row || []).filter((v) => typeof v === "string").map((v) => v.trim());
+    if (!cells.some((v) => /^date\b/i.test(v))) continue;
+    const from = cells.map(parseAutocountDate).find(Boolean);
+    if (!from) continue;
+    return from === `${year}-01-01` ? null
+      : `This file starts on ${from.split("-").reverse().join("/")}. Each upload replaces the whole year, so export from 01/01/${year}.`;
   }
   return null;
 }
@@ -684,7 +707,8 @@ export async function parseFile(file) {
     };
   } else {
     const parsed = parseBrandRows(rows);
-    const problem = brandFileProblem(rows, parsed);
+    const problem = brandFileProblem(rows, parsed)
+      || (fnameInfo.sp === "All" ? brandPeriodProblem(rows, fnameInfo.year) : null);
     if (problem) return { ok: false, file: file.name, error: problem };
     return {
       ok: true,

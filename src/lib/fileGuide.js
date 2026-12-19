@@ -2,6 +2,8 @@
 // to them (agreed 2026-12-19). Drives the titles on the Data tab and the sample
 // file name shown when you point at one.
 
+import { brandFilesInUse } from "./brandSplit.js";
+
 const pad = (n) => String(n).padStart(2, "0");
 const stamp = (d) => `${pad(d.getDate())}${pad(d.getMonth() + 1)}${d.getFullYear()}`;
 const DAY = 24 * 60 * 60 * 1000;
@@ -22,10 +24,10 @@ export const FILE_GUIDE = {
   },
   brand: {
     no: 3, every: "WEEKLY", name: "Stock Sales · Brand",
-    sample: (d) => `Khen ${d.getFullYear()} Stock Sales Analysis - Summary by Brand.xlsx`,
-    report: "Stock Sales Analysis - Summary, grouped by Customer, Stock Brand across the top",
+    sample: (d) => `${d.getFullYear()} Stock Sales Analysis - Summary by Brand.xlsx`,
+    report: "Stock Sales Analysis - Summary, grouped by Customer, Stock Brand across the top, all salespeople",
     dates: "1 January to today, always. Each upload replaces the whole year.",
-    note: "One file per salesperson: change Khen to the salesperson's name. Export all pages.",
+    note: "One file for everyone, all pages. Upload FILE 1 first: it says which salesperson each customer belongs to.",
   },
   group: {
     no: 4, every: "WEEKLY", name: "Stock Sales · Product Group",
@@ -48,12 +50,13 @@ export const fileTitle = (kind) => {
 };
 
 // Whole days since a weekly file was last refreshed for the current year, or null
-// when the kind isn't weekly or is still fresh. Brand files come one per
-// salesperson, so the one furthest behind decides.
+// when the kind isn't weekly or is still fresh. Brand files can come
+// one per salesperson, so the one furthest behind decides.
 export function weeklyOverdueDays(kind, entries, now = new Date()) {
   if (FILE_GUIDE[kind]?.every !== "WEEKLY") return null;
   const newest = new Map();
-  for (const e of entries || []) {
+  const list = kind === "brand" ? brandFilesInUse((entries || []).map((e) => ({ ...e, kind }))) : entries || [];
+  for (const e of list) {
     if (e.deletedAt || e.year !== now.getFullYear() || !e.uploadedAt) continue;
     const k = String(e.sp || "").toLowerCase();
     newest.set(k, Math.max(newest.get(k) || 0, e.uploadedAt));

@@ -32,6 +32,7 @@ describe("weeklyOverdueDays", () => {
   it("goes by the salesperson furthest behind, current year only", () => {
     expect(weeklyOverdueDays("brand", [at(1), at(18), at(9, "Alan"), at(1, "Dino", 2025)], now)).toBe(10);
     expect(weeklyOverdueDays("brand", [at(18), at(12, "Alan")], now)).toBe(null);
+    expect(weeklyOverdueDays("brand", [at(1), at(2, "Alan"), at(18, "All")], now)).toBe(null);
     expect(weeklyOverdueDays("customer", [at(1)], now)).toBe(null);
     expect(weeklyOverdueDays("group", [], now)).toBe(null);
   });

@@ -10,7 +10,8 @@
 //   • customer → scope sp|year, unit = calendar month (date-ranged exports union
 //                month-by-month; a per-rep and the year-only "All" file are
 //                different scopes and never redundant against each other)
-//   • brand    → scope sp|year, newest file wins the whole scope
+//   • brand    → scope sp|year, newest file wins the whole scope; an
+//                all-salespeople file also replaces the older per-rep files
 //   • group    → scope year,    newest wins
 //   • master   → one global scope, newest wins
 //
@@ -18,13 +19,14 @@
 // before migration 0027 and not yet backfilled) is treated as CORE: we never
 // call something "safe to delete" unless a newer file provably covers all of it.
 
+import { brandFilesInUse } from "./brandSplit.js";
+
 const COVERAGE_KINDS = new Set(["invoice", "customer"]);
 
 function scopeKey(f) {
   switch (f.kind) {
     case "invoice": return `invoice|${f.year}`;
     case "customer": return `customer|${f.sp}|${f.year}`;
-    case "brand": return `brand|${String(f.sp ?? "").trim().toLowerCase()}|${f.year}`;
     case "group": return `group|${f.year}`;
     case "master": return "master";
     default: return `${f.kind}|${f.name}`;
@@ -37,8 +39,10 @@ export function classifyFileRoles(files) {
   const roles = new Map();
   const live = (files || []).filter((f) => f && f.id != null && !f.deletedAt);
 
+  const brandInUse = new Set(brandFilesInUse(live).map((f) => f.id));
   const groups = new Map();
   for (const f of live) {
+    if (f.kind === "brand") { roles.set(f.id, brandInUse.has(f.id) ? "core" : "redundant"); continue; }
     const k = scopeKey(f);
     if (!groups.has(k)) groups.set(k, []);
     groups.get(k).push(f);

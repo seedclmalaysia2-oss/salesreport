@@ -19,6 +19,7 @@ const DrilldownTab = lazy(() => import("./DrilldownTab.jsx"));
 const CustomerBrandTab = lazy(() => import("./CustomerBrandTab.jsx"));
 const CustomerAnalysisTab = lazy(() => import("./CustomerAnalysisTab.jsx"));
 const ConsignmentTab = lazy(() => import("./ConsignmentTab.jsx"));
+import { brandFilesInUse, isAllSp } from "./lib/brandSplit.js";
 import { groupLabel } from "./lib/groupLabels.js";
 import { ALL_EX_HOUSE, HOUSE_SP, isTeamScope, spInScope, scopeName, targetFor } from "./lib/teamScope.js";
 
@@ -438,9 +439,11 @@ function SourceFilesFooter({ files, isAdmin }) {
   // listing a single rep's file made it look like only that rep was used).
   const byName = new Map();
   const brandByYear = new Map(); // year -> Map(sp -> newest file)
+  const brandInUse = new Set(brandFilesInUse((files || []).filter(f => f?.name)));
   for (const f of files || []) {
     if (!f || !f.kind || !f.name) continue;
     if (f.kind === "brand") {
+      if (!brandInUse.has(f)) continue;
       const y = f.year ?? "—";
       if (!brandByYear.has(y)) brandByYear.set(y, new Map());
       const reps = brandByYear.get(y);
@@ -458,7 +461,9 @@ function SourceFilesFooter({ files, isAdmin }) {
     const sps = [...reps.keys()].sort((a, b) => a.localeCompare(b));
     byKind.brand.push({
       year: year === "—" ? null : year,
-      name: `${year} · ${list.length} salesperson file${list.length === 1 ? "" : "s"} (${sps.join(", ")})`,
+      name: sps.length === 1 && isAllSp(sps[0])
+        ? `${year} · one file for all salespeople`
+        : `${year} · ${list.length} salesperson file${list.length === 1 ? "" : "s"} (${sps.join(", ")})`,
       uploadedAt: Math.max(...list.map(f => f.uploadedAt || 0)) || null,
       summary: true,
     });

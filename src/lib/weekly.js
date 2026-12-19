@@ -10,7 +10,8 @@
 
 import { mergeDatedRowsByMonth, mergeMonthlyRowsByMonth, withUnassignedCustomers } from "./periods.js";
 import { aggregateProductMonthlyBySp } from "./reportProducts.js";
-import { supabase } from "./supabase.js";
+import { supabase, fetchAll } from "./supabase.js";
+import { brandFilesInUse, brandTotalProblem, customerOwners, isAllSp, splitBySalesperson } from "./brandSplit.js";
 
 // The rep rows the weekly board understands. "Seed Malaysia" is the house /
 // unattributed bucket, kept distinct from the retail trio (Alan/Dino/Khen).
@@ -266,23 +267,6 @@ function eligibleFactFiles(files, kind) {
   );
 }
 
-// For each (sp, year), pick the newest non-deleted file with parsed rows.
-// Ties on uploadedAt fall back to the id order Supabase returned them in.
-// The salesperson is compared ignoring case, as replace_brand_sales_data does:
-// "SEED Malaysia" and "Seed Malaysia" files write the same rows, so treating them
-// as two scopes let the older file overwrite the newer one.
-export function latestFilePerScope(files, kind) {
-  const winners = new Map(); // "sp|year" -> file entry
-  for (const f of eligibleFactFiles(files, kind)) {
-    const key = `${String(f.sp).trim().toLowerCase()}|${f.year}`;
-    const cur = winners.get(key);
-    if (!cur || (f.uploadedAt || 0) > (cur.uploadedAt || 0)) {
-      winners.set(key, f);
-    }
-  }
-  return [...winners.values()];
-}
-
 // All customer files for a YEAR are merged into one authoritative row set
 // (each row keeping its per-row salesperson) via mergeMonthlyRowsByMonth: the
 // newest file owns each month, so split-period exports ("… 31082026.xlsx" then
@@ -454,14 +438,31 @@ export async function restoreFromBaseline(baseline, onProgress) {
 // Same shape for brand_sales_data, delegated to replace_brand_sales_data. Same
 // empty-row skip so a stray zero-row file can't erase a scope.
 export async function syncBrandsFromFiles(files) {
-  const winners = latestFilePerScope(files, "brand");
-  if (!winners.length) {
+  const inUse = brandFilesInUse(eligibleFactFiles(files, "brand"));
+  if (!inUse.length) {
     return { files: 0, scopes: 0, rows: 0, scopeLabels: [], skipped: [] };
   }
   let totalInserted = 0;
   const scopeLabels = [];
   const skipped = [];
-  for (const f of winners) {
+  // One { sp, year, rows } per scope. An all-salespeople file is shared out by
+  // the customer file's owners, leaving out anyone with a newer file of their own.
+  const scopes = inUse.filter((f) => !isAllSp(f.sp));
+  const allFiles = inUse.filter((f) => isAllSp(f.sp));
+  if (allFiles.length) {
+    const customers = await fetchAll("customers_data", "sp,customer,year,total");
+    const ownerOf = customerOwners(customers);
+    for (const f of allFiles) {
+      if (!customers.some((c) => c.year === f.year)) {
+        throw new Error(`${f.year} brand file needs the ${f.year} customer file (FILE 1) first, to know each customer's salesperson.`);
+      }
+      const own = new Set(scopes.filter((s) => s.year === f.year).map((s) => s.sp.trim().toLowerCase()));
+      for (const [sp, rows] of splitBySalesperson(f.rows, f.year, ownerOf)) {
+        if (!own.has(sp.trim().toLowerCase())) scopes.push({ sp, year: f.year, rows });
+      }
+    }
+  }
+  for (const f of scopes) {
     const rows = (f.rows || [])
       .filter((r) => r && r.customer && r.brand)
       .map((r) => ({
@@ -486,11 +487,45 @@ export async function syncBrandsFromFiles(files) {
     totalInserted += inserted;
     scopeLabels.push(`${f.sp} ${f.year}`);
   }
+  for (const f of allFiles) {
+    await clearOtherBrandScopes(f.year, scopes.filter((s) => s.year === f.year).map((s) => s.sp));
+  }
   return {
-    files: winners.length,
+    files: inUse.length,
     scopes: scopeLabels.length,
     rows: totalInserted,
     scopeLabels,
     skipped,
   };
+}
+
+// An all-salespeople file is the whole year, so rows left under anyone it did not
+// write (an "Unassigned" customer who now has a salesperson, say) would count
+// twice. replace_brand_sales_data refuses an empty list so that an empty file
+// can't wipe a scope; clearing on purpose sends one blank row, which it drops
+// after deleting the scope.
+async function clearOtherBrandScopes(year, keep) {
+  const kept = new Set(keep.map((sp) => sp.trim().toLowerCase()));
+  for (let pass = 0; pass < 20; pass++) {
+    let q = supabase.from("brand_sales_data").select("sp").eq("year", year);
+    for (const sp of kept) q = q.not("sp", "ilike", sp);
+    const { data, error } = await q.limit(1000);
+    if (error) throw new Error(`Checking ${year} brand rows failed: ${error.message}`);
+    const stale = [...new Set((data || []).map((r) => r.sp))];
+    if (!stale.length) return;
+    for (const sp of stale) {
+      const { error: e } = await supabase.rpc("replace_brand_sales_data", {
+        p_sp: sp, p_year: year, p_rows: [{ customer: "", brand: "" }],
+      });
+      if (e) throw new Error(`Clearing old ${sp} ${year} brand rows failed: ${e.message}`);
+      kept.add(sp.trim().toLowerCase());
+    }
+  }
+}
+
+// What is wrong with a brand file's total against the customer file, or null.
+// Run before saving, because a same-name upload retires the file it replaces.
+export async function checkBrandTotal(parsed) {
+  if (parsed?.kind !== "brand") return null;
+  return brandTotalProblem(parsed, await fetchAll("customers_data", "sp,year,total"));
 }

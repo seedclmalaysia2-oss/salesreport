@@ -19,7 +19,7 @@ import { FILE_GUIDE, fileTitle, weeklyOverdueDays } from "./lib/fileGuide.js";
 import { classifyFileRoles } from "./lib/fileRoles.js";
 import {
   syncWeeklyFromFiles, invoiceFilesFrom, productSyncWarning,
-  syncCustomersFromFiles, syncBrandsFromFiles,
+  syncCustomersFromFiles, syncBrandsFromFiles, checkBrandTotal,
 } from "./lib/weekly.js";
 import { fetchAll } from "./lib/supabase.js";
 
@@ -610,7 +610,8 @@ export default function DataTab({ data, onRefresh }) {
       setProgress({ index: done, total: valid.length, file: file.name });
       try {
         const parsed = await parseFile(file);
-        if (!parsed.ok) failures.push(`${file.name}: ${parsed.error}`);
+        const problem = parsed.ok ? await checkBrandTotal(parsed) : parsed.error;
+        if (problem) failures.push(`${file.name}: ${problem}`);
         else await uploadFile(file, parsed);
       } catch (e) {
         failures.push(`${file.name}: ${fmtErr(e)}`);
@@ -710,8 +711,9 @@ export default function DataTab({ data, onRefresh }) {
     setError(null);
     try {
       const parsed = await parseFile(file);
-      if (!parsed.ok) {
-        setError(`Update failed: ${parsed.error}`);
+      const problem = parsed.ok ? await checkBrandTotal(parsed) : parsed.error;
+      if (problem) {
+        setError(`Update failed: ${problem}`);
         return;
       }
       const updated = await replaceFile(target, file, parsed);
@@ -742,8 +744,10 @@ export default function DataTab({ data, onRefresh }) {
       // dashboard must reflect the newer numbers immediately. Route each kind
       // through its fact-table sync, then nudge every chart to recompute.
       try {
-        if (updated.kind === "customer") await syncCustomersFromFiles(nextFiles);
-        if (updated.kind === "brand")    await syncBrandsFromFiles(nextFiles);
+        // The list is metadata-only. Without the other files' rows, a customer
+        // update would rebuild its whole year from this one file.
+        if (updated.kind === "customer") await syncCustomersFromFiles(await hydrateFileRows(nextFiles.filter(f => f.kind === "customer")));
+        if (updated.kind === "brand")    await syncBrandsFromFiles(await hydrateFileRows(nextFiles.filter(f => f.kind === "brand")));
         if (updated.kind === "invoice")  await runWeeklySync(nextFiles, { silent: true });
         onRefresh?.();
       } catch (syncErr) {
@@ -1339,8 +1343,8 @@ export default function DataTab({ data, onRefresh }) {
               <span style={{color:"rgba(var(--tint),0.65)"}}> — customer summary (optional SP prefix; date-stamped period files combine month by month)</span>
             </li>
             <li>
-              <code style={{fontFamily:"'Space Mono',monospace",color:"var(--st-alt)",fontSize:11}}>{"<SP> <YYYY> Stock Sales Analysis - Summary by Brand.xlsx"}</code>
-              <span style={{color:"rgba(var(--tint),0.65)"}}> — yearly brand summary</span>
+              <code style={{fontFamily:"'Space Mono',monospace",color:"var(--st-alt)",fontSize:11}}>{"<YYYY> Stock Sales Analysis - Summary by Brand.xlsx"}</code>
+              <span style={{color:"rgba(var(--tint),0.65)"}}> — yearly brand summary, all salespeople in one file (or one file each, with the name in front)</span>
             </li>
             <li>
               <code style={{fontFamily:"'Space Mono',monospace",color:"var(--st-info)",fontSize:11}}>{"Stock Sales Analysis - Detail <period>.xlsx"}</code>

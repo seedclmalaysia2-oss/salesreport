@@ -109,3 +109,9 @@ it("trashed files are not classified", () => {
   expect(r.has("live")).toBe(true);
   expect(r.has("dead")).toBe(false);
 });
+
+it("an all-salespeople brand file retires older per-rep files, not newer ones or other years", () => {
+  const f = (id, sp, uploadedAt, year = 2026) => ({ id, kind: "brand", sp, year, uploadedAt });
+  const r = classifyFileRoles([f("a", "Alan", 1), f("k25", "Khen", 1, 2025), f("all", "All", 2), f("d", "Dino", 3)]);
+  expect(Object.fromEntries(r)).toEqual({ a: "redundant", k25: "core", all: "core", d: "core" });
+});

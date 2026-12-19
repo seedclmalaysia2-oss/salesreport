@@ -11,7 +11,7 @@ import { describe, it, expect, beforeEach, vi } from "vitest";
 
 // Shared recorder. vi.hoisted so the vi.mock factory (also hoisted) can see it.
 const H = vi.hoisted(() => ({
-  state: { upserts: [], rpcs: [], upsertError: null, rpcError: null },
+  state: { upserts: [], rpcs: [], upsertError: null, rpcError: null, tables: {}, staleReads: [] },
 }));
 
 vi.mock("./supabase.js", () => ({
@@ -20,6 +20,11 @@ vi.mock("./supabase.js", () => ({
       upsert: (payload, opts) => {
         H.state.upserts.push({ table, payload, opts });
         return Promise.resolve({ error: H.state.upsertError });
+      },
+      // Only the stale-scope check reads this way; each read hands back the next batch.
+      select: () => {
+        const q = { eq: () => q, not: () => q, limit: () => Promise.resolve({ data: H.state.staleReads.shift() || [], error: null }) };
+        return q;
       },
     }),
     rpc: (name, args) => {
@@ -30,7 +35,7 @@ vi.mock("./supabase.js", () => ({
       });
     },
   },
-  fetchAll: async () => [],
+  fetchAll: async (table) => H.state.tables[table] || [],
 }));
 
 import {
@@ -42,6 +47,7 @@ import {
   syncProductMonthlyFromFiles,
   productSyncWarning,
   syncCustomersFromFiles,
+  syncBrandsFromFiles,
   recalcAllFacts,
 } from "./weekly.js";
 
@@ -341,10 +347,57 @@ describe("syncCustomersFromFiles — unrecognised salesman", () => {
   });
 });
 
-it("only the newest brand file counts when the salesperson's capitals differ", async () => {
-  const { latestFilePerScope } = await import("./weekly.js");
-  const f = (sp, uploadedAt) => ({ kind: "brand", sp, year: 2026, uploadedAt, rows: [] });
-  for (const files of [[f("SEED Malaysia", 1), f("Seed Malaysia", 2)], [f("Seed Malaysia", 2), f("SEED Malaysia", 1)]]) {
-    expect(latestFilePerScope(files, "brand").map((x) => x.sp)).toEqual(["Seed Malaysia"]);
-  }
+describe("brand files → brand_sales_data", () => {
+  const row = (customer, amt) => ({ customer, brand: "1DPR", amt, qty: 1 });
+  const file = (sp, uploadedAt, rows) => ({ kind: "brand", sp, year: 2026, uploadedAt, rows });
+  const written = () => H.state.rpcs.map((r) => [r.args.p_sp, r.args.p_rows.map((x) => x.customer)]);
+  beforeEach(() => {
+    H.state.tables = {
+      customers_data: [
+        { sp: "Dino", year: 2026, customer: "EYE VISIONVIEW", total: 100 },
+        { sp: "Seed Malaysia", year: 2026, customer: "GLODISA", total: 50 },
+      ],
+    };
+    H.state.staleReads = [];
+  });
+
+  it("only the newest file counts when the salesperson's capitals differ", async () => {
+    const a = file("SEED Malaysia", 1, [row("OLD", 1)]);
+    const b = file("Seed Malaysia", 2, [row("NEW", 1)]);
+    for (const files of [[a, b], [b, a]]) {
+      H.state.rpcs.length = 0;
+      await syncBrandsFromFiles(files);
+      expect(written()).toEqual([["Seed Malaysia", ["NEW"]]]);
+    }
+  });
+
+  it("shares one file for everyone out by the customer file", async () => {
+    await syncBrandsFromFiles([
+      file("Dino", 1, [row("OLD", 9)]),
+      file("All", 2, [row("EYE VISIONVIEW", 10), row("GLODISA", 5), row("BRAND NEW SHOP", 1)]),
+    ]);
+    expect(written()).toEqual([
+      ["Dino", ["EYE VISIONVIEW"]], ["Seed Malaysia", ["GLODISA"]], ["Unassigned", ["BRAND NEW SHOP"]],
+    ]);
+  });
+
+  it("a salesperson's newer file replaces only their part", async () => {
+    await syncBrandsFromFiles([
+      file("All", 1, [row("EYE VISIONVIEW", 10), row("GLODISA", 5)]),
+      file("dino", 2, [row("EYE VISIONVIEW", 12)]),
+    ]);
+    expect(written()).toEqual([["dino", ["EYE VISIONVIEW"]], ["Seed Malaysia", ["GLODISA"]]]);
+  });
+
+  it("clears rows left under anyone the single file no longer covers", async () => {
+    H.state.staleReads = [[{ sp: "Unassigned" }, { sp: "Unassigned" }]];
+    await syncBrandsFromFiles([file("All", 2, [row("EYE VISIONVIEW", 10)])]);
+    expect(written()).toEqual([["Dino", ["EYE VISIONVIEW"]], ["Unassigned", [""]]]);
+  });
+
+  it("stops, writing nothing, when that year has no customer file", async () => {
+    H.state.tables.customers_data = [];
+    await expect(syncBrandsFromFiles([file("All", 2, [row("EYE VISIONVIEW", 10)])])).rejects.toThrow(/FILE 1/);
+    expect(H.state.rpcs).toEqual([]);
+  });
 });

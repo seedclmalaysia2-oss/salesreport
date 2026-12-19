@@ -4,7 +4,7 @@
 // though both filenames start "Stock Sales Analysis…". parseFilename is pure
 // string work (no xlsx), so it tests cleanly in the Node environment.
 import { describe, it, expect } from "vitest";
-import { brandFileProblem, parseFilename } from "./parseXlsx.js";
+import { brandFileProblem, brandPeriodProblem, parseFilename } from "./parseXlsx.js";
 
 describe("brandFileProblem", () => {
   const rows = []; rows[7] = ["GroupingOption_ID", "1DPR", "ECB-M"];
@@ -83,5 +83,22 @@ describe("Stock-Detail must stay distinct from the brand summary", () => {
     expect(detail.kind).not.toMatch(/Summary by brand/i);
     expect(brand.kind).toMatch(/Summary by brand/i);
     expect(brand.kind).not.toMatch(/Detail/i);
+  });
+});
+
+describe("one brand file for all salespeople", () => {
+  it("is recognised by its year-only name, dated or not", () => {
+    for (const n of ["2026 Stock Sales Analysis - Summary by Brand.xlsx", "2026 Stock Sales Analysis - Summary by brand 19122026.xlsx"]) {
+      expect(parseFilename(n)).toMatchObject({ kind: "Stock Sales Analysis - Summary by Brand", year: 2026, sp: "All" });
+    }
+    expect(parseFilename("Khen 2026 Stock Sales Analysis - Summary by Brand.xlsx")).toMatchObject({ sp: "Khen", year: 2026 });
+  });
+  it("must start on 1 January of its year", () => {
+    const rows = (from) => [["Print Date : 2026-12-19"], null, ["Date", ":", from, "To", ":", "19-Dec-26"]];
+    expect(brandPeriodProblem(rows("01-Jan-26"), 2026)).toBe(null);
+    expect(brandPeriodProblem(rows("01/01/2026"), 2026)).toBe(null);
+    expect(brandPeriodProblem(rows("08-Dec-26"), 2026)).toMatch(/08\/12\/2026/);
+    expect(brandPeriodProblem(rows("01-Jan-25"), 2026)).toMatch(/01\/01\/2026/);
+    expect(brandPeriodProblem([["no dates"]], 2026)).toBe(null);
   });
 });
