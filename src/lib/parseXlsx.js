@@ -310,6 +310,22 @@ function parseBrandRows(rows) {
   return out;
 }
 
+// Other Autocount reports get saved under the brand-summary name: the Detail
+// report (no customers, parses to nothing) and the "Group by Brand" summary
+// (brands down the side as well as across the top, so brands would be stored as
+// customers). Returns what is wrong, or null for a usable file. Refusing here
+// matters because a same-name upload retires the good file it replaces.
+export function brandFileProblem(rows, parsed) {
+  const want = 'Export "Stock Sales Analysis - Summary", grouped by Customer, with Stock Brand across the top, all pages.';
+  if (!parsed.length) return `No customer sales by brand found in this file. ${want}`;
+  const codes = new Set((rows[7] || []).filter((v) => typeof v === "string").map((v) => v.trim()));
+  const names = [...new Set(parsed.map((p) => p.customer))];
+  if (names.filter((n) => codes.has(n)).length > names.length / 2) {
+    return `This report is grouped by Brand, so it has no customer names. ${want}`;
+  }
+  return null;
+}
+
 async function readWorkbook(file) {
   const XLSX = await loadXlsx();
   const buf = await file.arrayBuffer();
@@ -668,6 +684,8 @@ export async function parseFile(file) {
     };
   } else {
     const parsed = parseBrandRows(rows);
+    const problem = brandFileProblem(rows, parsed);
+    if (problem) return { ok: false, file: file.name, error: problem };
     return {
       ok: true,
       file: file.name,

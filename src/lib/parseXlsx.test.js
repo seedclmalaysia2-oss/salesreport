@@ -4,7 +4,19 @@
 // though both filenames start "Stock Sales Analysis…". parseFilename is pure
 // string work (no xlsx), so it tests cleanly in the Node environment.
 import { describe, it, expect } from "vitest";
-import { parseFilename } from "./parseXlsx.js";
+import { brandFileProblem, parseFilename } from "./parseXlsx.js";
+
+describe("brandFileProblem", () => {
+  const rows = []; rows[7] = ["GroupingOption_ID", "1DPR", "ECB-M"];
+  const p = (...names) => names.map((customer) => ({ customer, brand: "1DPR", amt: 1, qty: 1 }));
+  it("accepts a file grouped by customer", () => {
+    expect(brandFileProblem(rows, p("EYE VISIONVIEW", "GLODISA"))).toBe(null);
+  });
+  it("refuses a file grouped by brand, and one with nothing in it", () => {
+    expect(brandFileProblem(rows, p("1DPR", "ECB-M"))).toMatch(/grouped by Brand/);
+    expect(brandFileProblem(rows, [])).toMatch(/No customer sales/);
+  });
+});
 
 describe("parseFilename — classifies each Autocount export", () => {
   it("year-only customer file", () => {
