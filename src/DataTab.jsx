@@ -14,6 +14,8 @@ import {
   softDeleteFile, restoreFile, purgeFile, downloadUrl,
   hydrateFileRows, getFileRows,
 } from "./lib/files.js";
+import FileNameTip from "./FileNameTip.jsx";
+import { FILE_GUIDE, fileTitle, weeklyOverdueDays } from "./lib/fileGuide.js";
 import { classifyFileRoles } from "./lib/fileRoles.js";
 import {
   syncWeeklyFromFiles, invoiceFilesFrom, productSyncWarning,
@@ -48,6 +50,7 @@ function detectedLabel(entryOrKind) {
   if (kind === "brand") return "Stock Sales · Brand";
   if (kind === "invoice") return "Customer Invoice Listing"; // legacy fallback
   if (kind === "master") return "Customer List";
+  if (kind === "group") return "Stock Sales · Product Group";
   return kind || "Unknown";
 }
 
@@ -476,15 +479,14 @@ export default function DataTab({ data, onRefresh }) {
   const grouped = useMemo(() => {
     const buckets = new Map();
     if (groupBy === "type") {
-      const KIND_ORDER = { customer: 0, brand: 1, invoice: 2 };
       for (const entry of active) {
         const key = entry.kind || "other";
         if (!buckets.has(key)) buckets.set(key, []);
         buckets.get(key).push(entry);
       }
       const keys = [...buckets.keys()].sort((a, b) => {
-        const ai = KIND_ORDER[a] ?? 99;
-        const bi = KIND_ORDER[b] ?? 99;
+        const ai = FILE_GUIDE[a]?.no ?? 99;
+        const bi = FILE_GUIDE[b]?.no ?? 99;
         return ai - bi || a.localeCompare(b);
       });
       return keys.map(key => {
@@ -493,12 +495,14 @@ export default function DataTab({ data, onRefresh }) {
         // static kind label — a group of 'invoice'-kind files can contain
         // Stock Sales Detail files, Customer Invoice Listings, or both.
         const subtypes = [...new Set(entries.map(e => detectedLabel(e)))];
-        const label = subtypes.length === 1 ? subtypes[0] : subtypes.join(" · ");
+        const label = fileTitle(key) || (subtypes.length === 1 ? subtypes[0] : subtypes.join(" · "));
         return {
           key,
           label,
           color: kindColor(key),
           entries,
+          // From every file of this kind, not just the ones a search left on screen.
+          overdue: weeklyOverdueDays(key, files.filter(f => f.kind === key)),
           totalSize: entries.reduce((s, e) => s + (e.sizeBytes || 0), 0),
         };
       });
@@ -521,7 +525,7 @@ export default function DataTab({ data, onRefresh }) {
       entries: buckets.get(key),
       totalSize: buckets.get(key).reduce((s, e) => s + (e.sizeBytes || 0), 0),
     }));
-  }, [active, groupBy]);
+  }, [active, files, groupBy]);
 
   // Which group sections are expanded. Keys include the group-by axis so
   // switching between Type and Month keeps each layout's open state separate.
@@ -1214,10 +1218,17 @@ export default function DataTab({ data, onRefresh }) {
                         }}>
                           <div style={{display:"flex",alignItems:"center",gap:10,flexWrap:"wrap"}}>
                             <span style={{color: group.color,width:12,display:"inline-block",fontFamily:"'Space Mono',monospace"}}>{isOpen ? "▾" : "▸"}</span>
-                            <span style={{color: group.color}}>{group.label}</span>
+                            {groupBy === "type" && FILE_GUIDE[group.key]
+                              ? <FileNameTip kind={group.key} color={group.color} />
+                              : <span style={{color: group.color}}>{group.label}</span>}
                             <span style={{color:"rgba(var(--tint),0.67)",fontWeight:400,fontSize:11,fontFamily:"'Space Mono',monospace"}}>
                               · {group.entries.length} file{group.entries.length===1?"":"s"} · {fmtSize(group.totalSize)}
                             </span>
+                            {group.overdue != null && (
+                              <span style={{color:"var(--st-watch)",fontSize:11}}>
+                                Upload due: last updated {group.overdue} days ago
+                              </span>
+                            )}
                           </div>
                         </td>
                       </tr>
