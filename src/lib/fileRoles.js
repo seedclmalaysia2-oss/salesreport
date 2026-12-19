@@ -24,7 +24,7 @@ function scopeKey(f) {
   switch (f.kind) {
     case "invoice": return `invoice|${f.year}`;
     case "customer": return `customer|${f.sp}|${f.year}`;
-    case "brand": return `brand|${f.sp}|${f.year}`;
+    case "brand": return `brand|${String(f.sp ?? "").trim().toLowerCase()}|${f.year}`;
     case "group": return `group|${f.year}`;
     case "master": return "master";
     default: return `${f.kind}|${f.name}`;

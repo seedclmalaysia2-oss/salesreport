@@ -1,6 +1,14 @@
 import { describe, it, expect } from "vitest";
 import { classifyFileRoles, redundantFiles } from "./fileRoles.js";
 
+it("brand files for the same salesperson in different capitals are one scope", () => {
+  const r = classifyFileRoles([
+    { id: "old", kind: "brand", sp: "SEED Malaysia", year: 2026, uploadedAt: 1 },
+    { id: "new", kind: "brand", sp: "Seed Malaysia", year: 2026, uploadedAt: 2 },
+  ]);
+  expect([r.get("old"), r.get("new")]).toEqual(["redundant", "core"]);
+});
+
 // Shorthand builders. uploadedAt as a plain number = newer wins.
 const inv = (id, year, up, months, extra = {}) =>
   ({ id, kind: "invoice", year, sp: null, uploadedAt: up, coveredMonths: months, ...extra });

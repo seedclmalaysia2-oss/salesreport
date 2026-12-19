@@ -268,10 +268,13 @@ function eligibleFactFiles(files, kind) {
 
 // For each (sp, year), pick the newest non-deleted file with parsed rows.
 // Ties on uploadedAt fall back to the id order Supabase returned them in.
-function latestFilePerScope(files, kind) {
+// The salesperson is compared ignoring case, as replace_brand_sales_data does:
+// "SEED Malaysia" and "Seed Malaysia" files write the same rows, so treating them
+// as two scopes let the older file overwrite the newer one.
+export function latestFilePerScope(files, kind) {
   const winners = new Map(); // "sp|year" -> file entry
   for (const f of eligibleFactFiles(files, kind)) {
-    const key = `${f.sp}|${f.year}`;
+    const key = `${String(f.sp).trim().toLowerCase()}|${f.year}`;
     const cur = winners.get(key);
     if (!cur || (f.uploadedAt || 0) > (cur.uploadedAt || 0)) {
       winners.set(key, f);

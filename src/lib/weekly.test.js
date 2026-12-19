@@ -340,3 +340,11 @@ describe("syncCustomersFromFiles — unrecognised salesman", () => {
     expect(sps).toEqual(["Alan", "Unassigned"]);
   });
 });
+
+it("only the newest brand file counts when the salesperson's capitals differ", async () => {
+  const { latestFilePerScope } = await import("./weekly.js");
+  const f = (sp, uploadedAt) => ({ kind: "brand", sp, year: 2026, uploadedAt, rows: [] });
+  for (const files of [[f("SEED Malaysia", 1), f("Seed Malaysia", 2)], [f("Seed Malaysia", 2), f("SEED Malaysia", 1)]]) {
+    expect(latestFilePerScope(files, "brand").map((x) => x.sp)).toEqual(["Seed Malaysia"]);
+  }
+});

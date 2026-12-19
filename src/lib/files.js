@@ -7,7 +7,7 @@
 // experience, not for security. A user who forges a request still gets nothing
 // back, because the database, not the browser, decides what is visible.
 
-import { supabase, fetchAll } from "./supabase.js";
+import { supabase, fetchAll, withTimeoutRetry } from "./supabase.js";
 import { aggregate } from "./parseXlsx.js";
 import { mergeMonthlyRowsByMonth, withUnassignedCustomers } from "./periods.js";
 export { withUnassignedCustomers, UNASSIGNED_SP } from "./periods.js";
@@ -93,6 +93,21 @@ export async function getFileRows(id) {
   return Array.isArray(data?.rows_json) ? data.rows_json : [];
 }
 
+// Groups files so no single read asks for too many rows; a bigger file goes alone.
+export function hydrateBatches(files, maxFiles = 5, maxRows = 10000) {
+  const out = [];
+  let cur = [];
+  let rows = 0;
+  for (const f of files) {
+    const n = f.rowCount || 0;
+    if (cur.length && (cur.length >= maxFiles || rows + n > maxRows)) { out.push(cur); cur = []; rows = 0; }
+    cur.push(f);
+    rows += n;
+  }
+  if (cur.length) out.push(cur);
+  return out;
+}
+
 // Fill in `rows` for the given metadata entries (those still missing it), in
 // small parallel batches so no single statement is huge. Returns NEW entries
 // with rows populated; entries that already have rows (e.g. a just-uploaded or
@@ -103,19 +118,22 @@ export async function hydrateFileRows(files) {
   const need = (files || []).filter((f) => f && f.id && f.rows == null && !f.deletedAt);
   if (!need.length) return files || [];
   const byId = new Map();
-  const CHUNK = 5;
-  const batches = [];
-  for (let i = 0; i < need.length; i += CHUNK) batches.push(need.slice(i, i + CHUNK));
-  await Promise.all(
-    batches.map(async (grp) => {
-      const { data, error } = await supabase
+  // Asking for every batch at once made them compete until one ran past the
+  // statement timeout and stopped the whole Recalculate. Three at a time, sized
+  // by rows, is both faster and keeps each statement short.
+  const queue = hydrateBatches(need);
+  const worker = async () => {
+    while (queue.length) {
+      const grp = queue.shift();
+      const { data, error } = await withTimeoutRetry(() => supabase
         .from("data_files")
         .select("id,rows_json")
-        .in("id", grp.map((f) => f.id));
+        .in("id", grp.map((f) => f.id)));
       if (error) throw error;
       for (const r of data || []) byId.set(r.id, Array.isArray(r.rows_json) ? r.rows_json : []);
-    })
-  );
+    }
+  };
+  await Promise.all([worker(), worker(), worker()]);
   return (files || []).map((f) => (byId.has(f.id) ? { ...f, rows: byId.get(f.id) } : f));
 }
 

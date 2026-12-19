@@ -26,7 +26,7 @@ export const supabase = createClient(url || "", anonKey || "", {
 // later, so retry it a couple of times before failing the whole Recalculate.
 const isStatementTimeout = (e) =>
   e?.code === "57014" || /statement timeout/i.test(e?.message || "");
-async function withTimeoutRetry(run, tries = 3) {
+export async function withTimeoutRetry(run, tries = 3) {
   for (let i = 1; ; i++) {
     const r = await run();
     if (!r.error || !isStatementTimeout(r.error) || i >= tries) return r;

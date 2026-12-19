@@ -92,7 +92,7 @@ vi.mock("./supabase.js", () => ({
   parseFile: async () => ({ ok: false }),
 }));
 
-import { listFiles, uploadFile } from "./files.js";
+import { hydrateBatches, listFiles, uploadFile } from "./files.js";
 
 beforeEach(() => {
   H.state.updates.length = 0;
@@ -247,5 +247,15 @@ describe("uploadFile overwrite rule — invoice coverage-aware supersede", () =>
     const s = supersede();
     expect(hasFilter(s, "eq", "name", "Customer Invoice Listing misc.xlsx")).toBe(true);
     expect(s.filters.some(([o, c]) => o === "eq" && c === "kind")).toBe(false);
+  });
+});
+
+describe("hydrateBatches", () => {
+  it("keeps every file once, caps rows per read and puts a huge file on its own", () => {
+    const f = (id, rowCount) => ({ id, rowCount });
+    const files = [f("a", 4000), f("b", 5000), f("c", 5000), f("big", 72890), f("d", 10), f("e", 10), f("g", 10), f("h", 10), f("i", 10), f("j", 10)];
+    expect(hydrateBatches(files).map((b) => b.map((x) => x.id))).toEqual([
+      ["a", "b"], ["c"], ["big"], ["d", "e", "g", "h", "i"], ["j"],
+    ]);
   });
 });
