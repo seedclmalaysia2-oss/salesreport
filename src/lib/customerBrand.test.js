@@ -53,6 +53,26 @@ describe("buildCustomerBrand", () => {
     expect(r.topBrands).toEqual(["ECB", "1DPR"]);
   });
 
+  it("takes customer totals from the customer file and reports what isn't split yet", () => {
+    const official = [
+      { year: 2026, sp: "Alan", customer: "A OPTICS", total: 1200 },
+      { year: 2026, sp: "Dino", customer: "B OPTICS", total: 450 },
+      { year: 2026, sp: "Dino", customer: "NEW SHOP", total: 80 },
+      { year: 2025, sp: "Dino", customer: "B OPTICS", total: 1 },
+    ];
+    const r = buildCustomerBrand(rows, 2026, "All", "amt", official);
+    expect(r.customers.map((c) => [c.customer, c.total, c.unsplit])).toEqual([
+      ["A OPTICS", 1200, 200], ["B OPTICS", 450, -50], ["NEW SHOP", 80, 80],
+    ]);
+    expect(r.total).toBe(1730);
+    expect(r.unsplit).toBe(230);
+    for (const c of r.customers) {
+      expect(c.brands.reduce((s, b) => s + b.share, 0) + c.unsplitShare).toBeCloseTo(1, 10);
+    }
+    // Units come only from the brand rows.
+    expect(buildCustomerBrand(rows, 2026, "All", "qty", official).customers.map((c) => c.total)).toEqual([50, 42]);
+  });
+
   it("returns an empty roll-up for a year with no rows", () => {
     const r = buildCustomerBrand(rows, 2030, "All", "amt");
     expect(r.customers).toEqual([]);

@@ -62,7 +62,7 @@ function Pills({ label, value, options, onPick, divideAfter }) {
   );
 }
 
-function Legend({ brands, colour }) {
+function Legend({ brands, colour, unsplit }) {
   return (
     <ul className="flex flex-wrap gap-x-4 gap-y-1.5 text-xs text-muted">
       {brands.map((b) => (
@@ -75,11 +75,17 @@ function Legend({ brands, colour }) {
         <span aria-hidden="true" className="h-2.5 w-2.5 rounded-sm" style={{ background: OTHER }} />
         All other
       </li>
+      {unsplit && (
+        <li className="inline-flex items-center gap-1.5">
+          <span aria-hidden="true" className="h-2.5 w-2.5 rounded-sm bg-track ring-1 ring-line" />
+          {unsplit}
+        </li>
+      )}
     </ul>
   );
 }
 
-export default function CustomerBrandTab({ rows, year, years, setYear, selectedSP, setSelectedSP, salespeople, noun, toggle, palette }) {
+export default function CustomerBrandTab({ rows, customerRows = null, splitFiles = [], canUpload = false, year, years, setYear, selectedSP, setSelectedSP, salespeople, noun, toggle, palette }) {
   const [view, setView] = useState("customers"); // customers | brands | grid
   const [metric, setMetric] = useState("amt"); // amt | qty
   const [search, setSearch] = useState("");
@@ -92,8 +98,14 @@ export default function CustomerBrandTab({ rows, year, years, setYear, selectedS
   const fmt = isAmt ? moneyShort : units;
   const fmtFull = isAmt ? money : (v) => `${units(v)} units`;
 
-  const rollup = useMemo(() => buildCustomerBrand(rows, year, selectedSP, metric), [rows, year, selectedSP, metric]);
+  const rollup = useMemo(() => buildCustomerBrand(rows, year, selectedSP, metric, customerRows), [rows, year, selectedSP, metric, customerRows]);
   const scopeLabel = scopeName(selectedSP);
+
+  const unsplitName = `Not split by ${nounLc} yet`;
+  const hasUnsplit = rollup.customers.some((c) => c.unsplit !== 0);
+  // File dates are visible to admins and uploaders only (RLS), so this can be null.
+  const lastFile = splitFiles.filter((f) => f.year === year && f.uploadedAt).reduce((a, f) => Math.max(a, f.uploadedAt), 0);
+  const lastFileDate = lastFile ? new Date(lastFile).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" }) : null;
 
   const colourOf = useMemo(() => {
     const m = new Map(rollup.topBrands.map((b, i) => [b, palette[i % palette.length]]));
@@ -119,10 +131,10 @@ export default function CustomerBrandTab({ rows, year, years, setYear, selectedS
   // rollup.total), and covers the full filtered set, not just the visible slice.
   const listAmtTotal = useMemo(
     () => list.reduce(
-      (a, it) => a + (view === "customers" ? it.brands : it.customers).reduce((s, x) => s + (Number(x.amt) || 0), 0),
+      (a, it) => a + (view === "customers" && isAmt ? it.total : (view === "customers" ? it.brands : it.customers).reduce((s, x) => s + (Number(x.amt) || 0), 0)),
       0,
     ),
-    [list, view],
+    [list, view, isAmt],
   );
 
   const gridCustomers = rollup.customers.slice(0, GRID_CUSTOMERS);
@@ -165,6 +177,14 @@ export default function CustomerBrandTab({ rows, year, years, setYear, selectedS
           <p className="mt-1 text-sm leading-relaxed text-muted">
             The 10 biggest customers account for {pct(rollup.total > 0 ? top10 / rollup.total : 0)} of {isAmt ? "sales" : "units"}.
             {topBrand ? ` ${topBrand.brand} is the biggest ${nounLc} at ${pct(topBrand.share)}.` : ""}
+          </p>
+        )}
+        {!empty && hasUnsplit && (
+          <p className="mt-1 text-sm leading-relaxed text-muted">
+            {isAmt ? "Customer totals are up to date. " : "Units cover only the sales already split. "}
+            {Math.abs(rollup.unsplit) >= 1 ? `${money(rollup.unsplit)} is not split by ${nounLc} yet` : `Some sales are not split by ${nounLc} yet`}
+            {lastFileDate ? `; the ${year} ${nounLc} files were last uploaded on ${lastFileDate}.` : "."}
+            {canUpload ? ` Upload fresh ${nounLc} summary files on the Data tab to fill it in.` : ""}
           </p>
         )}
       </header>
@@ -212,7 +232,7 @@ export default function CustomerBrandTab({ rows, year, years, setYear, selectedS
               <p className="text-sm text-muted">
                 Each bar is one customer's {isAmt ? "revenue" : "units"}, split by {nounLc}. Click a customer for the exact figures.
               </p>
-              <Legend brands={rollup.topBrands} colour={colourOf} />
+              <Legend brands={rollup.topBrands} colour={colourOf} unsplit={isAmt && hasUnsplit ? unsplitName : null} />
             </>
           )}
           {view === "brands" && (
@@ -231,7 +251,7 @@ export default function CustomerBrandTab({ rows, year, years, setYear, selectedS
                   const expanded = open === id;
                   const rank = rollup[view === "customers" ? "customers" : "brands"].indexOf(item) + 1;
                   const lead = view === "customers"
-                    ? item.brands.slice(0, 2).map((b) => `${b.brand} ${pct(b.share)}`).join(" · ")
+                    ? item.brands.slice(0, 2).map((b) => `${b.brand} ${pct(b.share)}`).join(" · ") || unsplitName
                     : `${plural(item.customers.length, "customer")}${item.customers[0] ? ` · biggest: ${item.customers[0].customer} (${pct(item.customers[0].share)})` : ""}`;
                   return (
                     <li key={id} className="border-b border-line">
@@ -252,6 +272,7 @@ export default function CustomerBrandTab({ rows, year, years, setYear, selectedS
                                 ) : null
                               )}
                               <span className="h-full flex-1" style={{ background: OTHER }} />
+                              {item.unsplitShare > 0 && <span className="h-full" title={`${unsplitName}: ${money(item.unsplit)}`} style={{ width: `${item.unsplitShare * 100}%` }} />}
                             </span>
                           ) : (
                             <span aria-hidden="true" className="mt-2 block h-3 rounded-sm bg-track">
@@ -291,6 +312,12 @@ export default function CustomerBrandTab({ rows, year, years, setYear, selectedS
                               );
                             })}
                           </ul>
+                          {view === "customers" && isAmt && item.unsplit !== 0 && (
+                            <p className="mt-3 flex items-baseline justify-between gap-3 border-t border-line pt-2.5 text-sm text-muted">
+                              <span>{item.unsplit > 0 ? unsplitName : `Returns not split by ${nounLc} yet`}</span>
+                              <span className="shrink-0 font-metric text-xs tabular-nums">{money(item.unsplit)}</span>
+                            </p>
+                          )}
                           {(view === "customers" ? item.brands : item.customers).length > 10 && (
                             <button
                               type="button"

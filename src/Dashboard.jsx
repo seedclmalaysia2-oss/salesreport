@@ -2266,6 +2266,11 @@ export default function Dashboard({ data: incomingData, user, brandsLoading, onL
           <Suspense fallback={<div style={{padding:40,textAlign:"center",color:"rgba(var(--tint),0.6)"}}>Loading customers and brands…</div>}>
             <CustomerBrandTab
               rows={dimRows}
+              // Not while the brand rows are still loading: every customer would
+              // briefly read as "not split".
+              customerRows={dim === "brand" && brandsLoading ? null : CUSTOMERS}
+              splitFiles={(data.dataFiles || []).filter(f => f.kind === dim)}
+              canUpload={!!user?.canUpload}
               year={selectedYear}
               years={YEARS}
               setYear={setSelectedYear}

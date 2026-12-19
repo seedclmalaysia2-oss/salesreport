@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { supabase, fetchAll, aggregateFromRaw } from "./lib/supabase.js";
+import { linkCustomers, linkSplitRows } from "./lib/customerLinks.js";
 import LoginScreen from "./LoginScreen.jsx";
 import WelcomeScreen from "./WelcomeScreen.jsx";
 import Dashboard from "./Dashboard.jsx";
@@ -262,13 +263,17 @@ export default function App() {
           console.warn("Group rows unavailable:", e);
         }
 
+        // Same customer names and owners on every tab (see customerLinks.js).
+        const linked = linkCustomers(customers.filter(r => !isAggScope(r.sp)));
+        const linkedGroups = linkSplitRows(groupRows, linked);
+
         const withTotals = (brandSales) => {
           // Strip the "All" sentinel scope from both fact sources before
           // aggregating, so data.summary / data.salespeople / data.brandSales
           // carry only real reps (no bogus "All" pill, no doubled totals).
           const aggregated = aggregateFromRaw(
-            customers.filter(r => !isAggScope(r.sp)),
-            (brandSales || []).filter(r => !isAggScope(r.sp)),
+            linked,
+            linkSplitRows((brandSales || []).filter(r => !isAggScope(r.sp)), linked),
           );
           // Customers the Sales Analysis export left WITHOUT a salesman are
           // stored under sp "All" and stripped above. They're still real
@@ -304,7 +309,7 @@ export default function App() {
           }));
           // Raw customer × Stock-Group rows { year, customer, sp, group, amount, qty }
           // for the Product Group Performance and Customer × Group views.
-          aggregated.groupRows = groupRows;
+          aggregated.groupRows = linkedGroups;
           aggregated.productMonthly = productMonthly.map(r => ({
             year: r.year, month: r.month, sp: r.sp, product: r.product,
             qty: Number(r.qty) || 0, amount: Number(r.amount) || 0,
